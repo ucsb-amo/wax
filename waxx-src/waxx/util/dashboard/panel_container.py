@@ -16,6 +16,7 @@ leaves the dock hidden with placeholders; :meth:`reattach` puts them back.
 from __future__ import annotations
 
 import logging
+import threading
 import traceback
 from typing import Callable, Optional
 
@@ -27,6 +28,14 @@ from waxx.util.dashboard.embed_helpers import lint_panel
 from waxx.util.dashboard.panel_header import PanelHeaderBar
 from waxx.util.dashboard.placeholder_body import PlaceholderBody
 from waxx.util.dashboard.widgets import ErrorBodyWidget
+
+# Body factories and the dashboard's background import warmer take turns.
+# Two threads importing the same package concurrently can deadlock in
+# CPython's per-module import locks (one holds ``pkg`` and wants ``pkg.sub``,
+# the other holds ``pkg.sub`` and is importing ``pkg`` first) -- seen as
+# ``_DeadlockError`` on ``waxx.control.artiq.dummy_core`` when Device Control
+# was built while its warm imports (kexp.config.dac_id / dds_id) ran.
+IMPORT_LOCK = threading.RLock()
 
 
 _LOG = logging.getLogger("waxx.dashboard.panel")
@@ -124,7 +133,8 @@ class _PanelDockBase(QDockWidget):
         if self._body_widget is not None or self._body_factory is None:
             return
         try:
-            widget = self._body_factory()
+            with IMPORT_LOCK:
+                widget = self._body_factory()
             if widget is None:
                 raise RuntimeError(f"body_factory for '{self.panel_id}' returned None")
         except Exception as exc:

@@ -83,7 +83,7 @@ from waxx.util.dashboard import layout_solver, theme
 from waxx.util.dashboard.layout_picker import LayoutPicker
 from waxx.util.dashboard.layout_store import DEFAULT_NAME, LayoutSnapshot, LayoutStore
 from waxx.util.dashboard.logging_setup import active_log_dir, pop_boot_warnings
-from waxx.util.dashboard.panel_container import ClientPanel, ServerPanel, _PanelDockBase
+from waxx.util.dashboard.panel_container import IMPORT_LOCK, ClientPanel, ServerPanel, _PanelDockBase
 from waxx.util.dashboard.panel_window import PanelWindow
 from waxx.util.dashboard.server_supervisor import SupervisorState, shutdown_all
 
@@ -253,7 +253,8 @@ class _ImportWarmer(QThread):
             if self.isInterruptionRequested():
                 return
             try:
-                importlib.import_module(name)
+                with IMPORT_LOCK:   # take turns with body factories (see IMPORT_LOCK)
+                    importlib.import_module(name)
                 self.progress.emit(name)
             except Exception as exc:  # noqa: BLE001
                 _LOG.debug("warm import of %s failed: %r", name, exc)
