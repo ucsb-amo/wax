@@ -88,6 +88,12 @@ Copy (paths, run ids) act on all of them; the others on the row clicked:
   step): asks first, then ``kill`` -- the server kills the job's processes;
   no cleanup runs, and liveOD leaves the run's file as it was (not saved, not
   deleted).  Offered while a cancel is pending too;
+* Declare gone, for a launching or running job whose launcher (``kq launch``
+  on the PC that submitted it) is silent or never attached: asks first, then
+  ``kill`` with ``gone`` -- nothing is killed; the person says nothing of the
+  job runs on that PC any more and the server frees the slot at its next
+  check (it refuses while the launcher still answers).  For a job stuck in the
+  slot after its PC slept, rebooted or lost the network;
 * Copy: a kq command line, the file's path, the run id.
 
 An action the server refuses as unknown (an older server) is disabled.
@@ -152,7 +158,16 @@ KILL_ACTION = "kill"
 #: The panel's four moves (:func:`move_request` turns each into the server's
 #: ``before_id`` / ``after_id`` / ``to_index``).
 MOVE_WHERE = ("up", "down", "top", "bottom")
-_MOVE_TIPS = {"up": "Move it one place earlier", "down": "Move it one place later",
+#: The hover text of Declare gone (the reason it is off, or what is seen now,
+#: is added under it).
+GONE_TIP = ("Free the queue's slot from a job whose PC stopped answering (slept, rebooted, "
+            "lost the network, its kq launch window closed).\n"
+            "Nothing is killed: you say nothing of this job runs on that PC any more, and "
+            "the queue ends it at its next check and moves on.\n"
+            "Check that PC first: if the experiment is in fact still running there, the next "
+            "job opens a second core session and kills that run.\n"
+            "No cleanup ran for it: coils and AOMs stay as it left them.")
+_MOVE_TIPS = {"up":"Move it one place earlier", "down": "Move it one place later",
               "top": "Make it the next job", "bottom": "Move it to the end of the queue"}
 
 OK_TEXT = "#5fd38d"
@@ -270,11 +285,16 @@ def cancel_request(job: dict, by: str) -> dict:
     return obj
 
 
-def kill_request(job: dict, by: str) -> dict:
+def kill_request(job: dict, by: str, gone: bool = False) -> dict:
     """Force-kill ``job``'s processes (a person's request; see
-    :meth:`~waxx.util.device_state.run_queue.RunQueue.kill`)."""
-    return {"type": "run_queue", "action": KILL_ACTION, "id": job.get("id"),
-            "token": job.get("token"), "owner": OWNER, "by": by}
+    :meth:`~waxx.util.device_state.run_queue.RunQueue.kill`).  ``gone``: kill
+    nothing -- the person says nothing of the job runs on its PC any more and
+    the server frees the slot (only while the job's launcher is silent)."""
+    obj = {"type": "run_queue", "action": KILL_ACTION, "id": job.get("id"),
+           "token": job.get("token"), "owner": OWNER, "by": by}
+    if gone:
+        obj["gone"] = True
+    return obj
 
 
 def move_request(job: dict, where: str, by: str, queued: list[dict]) -> dict | None:
@@ -450,7 +470,8 @@ def kq_commands(job: dict, now: float | None = None) -> dict[str, str]:
     if argv:
         parts += ["--"] + [_q(a) for a in argv]
     return {"submit": " ".join(parts), "tail": f"kq tail {jid} -f", "show": f"kq show {jid}",
-            "cancel": f"kq cancel {jid}", "kill": f"kq kill {jid}"}
+            "cancel": f"kq cancel {jid}", "kill": f"kq kill {jid}",
+            "gone": f"kq kill {jid} --gone"}
 
 
 # -- ordering and the table --------------------------------------------------------------
@@ -1762,7 +1783,8 @@ class RunQueuePanel(QWidget):
         selected one).  Kinds: ``log``, ``source``, ``again``, ``again_next``,
         ``edit``, ``up`` / ``down`` / ``top`` / ``bottom``, ``remove`` (the
         selected queued jobs), ``abort`` (the job in the slot), ``kill`` (a
-        launching or running job's processes), ``copy``."""
+        launching or running job's processes), ``gone`` (free the slot of a
+        job whose launcher is silent), ``copy``."""
         job = job if job is not None else self.selected_job()
         live = self.reachable and self.has_queue
         if job is None:
@@ -1804,6 +1826,25 @@ class RunQueuePanel(QWidget):
             return True, ("Kill its processes now, when the Abort cannot work (liveOD closed, "
                           "its terminal or process hung, the queue out of step): NO cleanup "
                           "runs; liveOD keeps the run's file as it was")
+        if kind == "gone":
+            what = GONE_TIP
+            if not self.supported(KILL_ACTION):
+                return False, what + "\n\nOff: this monitor server cannot do it (older code)."
+            if state not in ("launching", "running"):
+                return False, what + f"\n\nOff: it is {state}, so it holds no slot."
+            if "launcher" not in job:
+                return False, what + ("\n\nOff: this monitor server starts jobs itself (no "
+                                      "launchers); use Force kill.")
+            launcher = job.get("launcher")
+            if isinstance(launcher, dict) and launcher.get("attached"):
+                return False, what + (f"\n\nOff: its launcher on {launcher.get('host') or 'its PC'}"
+                                      " still answers, so the job is not stuck; use Force kill.")
+            host = (launcher or {}).get("host") or job.get("run_host") or "its PC"
+            silent = (launcher or {}).get("silent_s")
+            heard = ("its launcher never attached" if launcher is None else
+                     f"its launcher has been silent {silent:.0f} s" if isinstance(
+                         silent, (int, float)) else "its launcher is silent")
+            return True, what + f"\n\nNow: {heard} (on {host})."
         if kind == "edit":
             if not self.supported(EDIT_ACTION):
                 return False, "this monitor server cannot edit jobs (older code)"
@@ -1965,6 +2006,44 @@ class RunQueuePanel(QWidget):
                 return
             self._done(what, on_unknown=KILL_ACTION)(reply)
         self.runner.send(kill_request(job, self.by), done)
+        return True
+
+    def declare_gone_selected(self, job: dict | None = None) -> bool:
+        """Free the slot of a job whose launcher is silent (asks first):
+        :func:`kill_request` with ``gone`` -- nothing is killed."""
+        job = job or self.selected_job()
+        ok, _ = self.action_state("gone", job) if job else (False, "")
+        if not ok:
+            return False
+        run = job.get("run_id")
+        launcher = job.get("launcher") or {}
+        host = launcher.get("host") or job.get("run_host") or "the PC that submitted it"
+        text = (f"{job_name(job)} is {job.get('state')}"
+                + (f" (run {run})" if run else " (no run id yet)")
+                + f", but its launcher on {host} "
+                + ("never attached" if not launcher else "has stopped answering") + ".\n\n"
+                "Declaring it gone kills NOTHING. It tells the queue that nothing of this job "
+                f"runs on {host} any more; the queue ends the job at its next check and the "
+                "next job may start.\n\n"
+                f"Check {host} first. If the experiment is in fact still running there, the "
+                "next job opens a second core session and kills that run.\n\n"
+                "No cleanup ran for this job: coils, AOMs and shutters stay as it left them "
+                "until the next run or the monitor sets them. liveOD keeps the run's file as "
+                "it was.")
+        if not self.confirm(f"Declare {job_name(job)} gone?", text,
+                            "Nothing of it runs: free the slot", "Keep waiting"):
+            return False
+        what = f"declare {job_name(job)} gone"
+
+        def done(reply: dict) -> None:
+            if reply.get("status") == "ok":
+                self.say(f"{what}: {reply.get('note') or 'done'}; the job ends at the queue's "
+                         "next check", WARN_TEXT)
+                self.schedule_list()
+                self.refresh_buttons()
+                return
+            self._done(what, on_unknown=KILL_ACTION)(reply)
+        self.runner.send(kill_request(job, self.by, gone=True), done)
         return True
 
     def move_selected(self, where: str) -> bool:
@@ -2386,12 +2465,16 @@ class RunQueuePanel(QWidget):
                 "Abort run (discards its data)...", self.cancel_selected)
             if state != "ending":
                 add(menu, "kill", "Force kill (no cleanup)...", lambda: self.kill_selected(job))
+                add(menu, "gone", "Declare gone (free the slot)...",
+                    lambda: self.declare_gone_selected(job))
         menu.addSeparator()
         copy = menu.addMenu("Copy")
+        copy.setToolTipsVisible(True)
         commands = kq_commands(job)
         for kind, text in (("submit", "kq submit ... (the same job again)"),
                            ("tail", "kq tail <id> -f"), ("show", "kq show <id>"),
-                           ("cancel", "kq cancel <id>"), ("kill", "kq kill <id>")):
+                           ("cancel", "kq cancel <id>"), ("kill", "kq kill <id>"),
+                           ("gone", "kq kill <id> --gone")):
             add(copy, f"copy_{kind}", text,
                 lambda k=kind: self.copy_text(commands[k], f"kq {k}"))
         add(copy, "copy_path", "File path",

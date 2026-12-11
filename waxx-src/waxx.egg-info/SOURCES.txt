@@ -19,6 +19,7 @@ tests/test_bristol_average.py
 tests/test_bristol_csv_log.py
 tests/test_bristol_plot_popout.py
 tests/test_calibration_cli.py
+tests/test_calibration_constants_file.py
 tests/test_calibration_emit.py
 tests/test_calibration_params_recorder.py
 tests/test_calibration_precision.py
@@ -43,6 +44,7 @@ tests/test_camera_stream_connect_later.py
 tests/test_camera_stream_operator_override.py
 tests/test_camera_viewer_panel.py
 tests/test_card_layout.py
+tests/test_claim_overlap.py
 tests/test_com_link.py
 tests/test_comm_server_threads.py
 tests/test_composite.py
@@ -192,6 +194,7 @@ waxx/calibration/_lock.py
 waxx/calibration/analysis.py
 waxx/calibration/cli.py
 waxx/calibration/config.py
+waxx/calibration/constants_file.py
 waxx/calibration/emit.py
 waxx/calibration/ledger.py
 waxx/calibration/policy.py
@@ -320,6 +323,7 @@ waxx/util/dashboard/snapshot_poller.py
 waxx/util/dashboard/theme.py
 waxx/util/dashboard/widgets.py
 waxx/util/device_state/__init__.py
+waxx/util/device_state/claim_overlap.py
 waxx/util/device_state/composite.py
 waxx/util/device_state/connection_agent.py
 waxx/util/device_state/connections.py

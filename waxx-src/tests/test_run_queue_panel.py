@@ -502,6 +502,73 @@ def test_force_kill_against_an_older_server_is_disabled(panel, server):
     assert not _on(panel, "kill") and "older code" in _tip(panel, "kill")
 
 
+def _with_launcher(launcher):
+    """The phase-1 jobs as a launcher server lists them: job 2 (running) with
+    ``launcher`` set to ``launcher`` (None: never attached)."""
+    jobs = _phase1_jobs()
+    for j in jobs:
+        j["launcher"] = {"host": "kong", "pid": 1, "attached": True, "silent_s": 1.0}
+    jobs[1]["launcher"] = launcher
+    jobs[1]["run_host"] = "jp-laptop"
+    return jobs
+
+
+def test_declare_gone_offered_only_for_a_silent_launcher_and_explains_itself(panel, server):
+    panel.select_job(2)                                          # no launchers: older server
+    assert not _on(panel, "gone") and "Force kill" in _tip(panel, "gone")
+    assert _tip(panel, "gone").startswith(rqp.GONE_TIP)          # hover says what it does
+    server.answers["list"] = _list_reply(_with_launcher(
+        {"host": "jp-laptop", "pid": 7, "attached": True, "silent_s": 2.0}))
+    panel.refresh_list()
+    panel.select_job(2)
+    assert not _on(panel, "gone") and "still answers" in _tip(panel, "gone")
+    act = _menu_action(panel, "gone")                            # in the menu, off, with its tip
+    assert not act.isEnabled() and act.toolTip().startswith(rqp.GONE_TIP)
+    assert "Nothing is killed" in act.toolTip() and "second core session" in act.toolTip()
+    panel.select_job(3)                                          # queued: holds no slot
+    assert not _on(panel, "gone") and "holds no slot" in _tip(panel, "gone")
+    for launcher, seen in (({"host": "jp-laptop", "pid": 7, "attached": False,
+                             "silent_s": 95.0}, "silent 95 s"), (None, "never attached")):
+        server.answers["list"] = _list_reply(_with_launcher(launcher))
+        panel.refresh_list()
+        panel.select_job(2)
+        assert _on(panel, "gone") and seen in _tip(panel, "gone")
+        assert _menu_action(panel, "gone").isEnabled()
+
+
+def test_declare_gone_asks_first_and_sends_kill_with_gone(panel, server):
+    server.answers["list"] = _list_reply(_with_launcher(
+        {"host": "jp-laptop", "pid": 7, "attached": False, "silent_s": 95.0}))
+    panel.refresh_list()
+    panel.select_job(2)
+    panel.confirm_answer = False
+    assert not panel.declare_gone_selected()
+    assert server.of("kill") == []                               # declined: nothing sent
+    title, text, yes, no = panel.confirms[-1]
+    assert title.startswith("Declare job 2") and title.endswith("gone?")
+    assert "kills NOTHING" in text and "jp-laptop" in text and "run 85600" in text
+    assert "second core session" in text and "No cleanup ran" in text
+    assert yes == "Nothing of it runs: free the slot" and no == "Keep waiting"
+    panel.confirm_answer = True
+    server.answers["kill"] = {"status": "ok", "pending": False, "gone": True,
+                              "note": "declared gone by jp@test"}
+    assert panel.declare_gone_selected()
+    assert server.of("kill")[-1] == {"type": "run_queue", "action": "kill", "id": 2,
+                                     "token": "t2", "owner": "person", "by": "jp@test",
+                                     "gone": True}
+    assert "declared gone" in panel.message.text()
+    assert rqp.kq_commands(_job(2))["gone"] == "kq kill 2 --gone"
+
+
+def test_declare_gone_refused_by_the_server_shows_why(panel, server):
+    server.answers["list"] = _list_reply(_with_launcher(None))
+    panel.refresh_list()
+    panel.select_job(2)
+    server.answers["kill"] = {"status": "error", "msg": "expt_2's launcher on jp-laptop answers"}
+    assert panel.declare_gone_selected()
+    assert "answers" in panel.message.text()
+
+
 def test_move_names_neighbours_by_id_and_unknown_disables_it(panel, server):
     base = {"type": "run_queue", "action": "move", "id": 4, "token": "t4", "owner": "person",
             "by": "jp@test"}
