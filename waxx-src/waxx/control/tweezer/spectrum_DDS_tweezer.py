@@ -826,7 +826,7 @@ class TweezerController(AwgConnection):
         channels = spcm.Channels(self.card)
         channels.enable(True)
         channels.output_load(50 * units.ohm)
-        channels.amp(0.428 * units.V)
+        channels.amp(0.428 * units.V) ###### The amplitude of the AWG RF output in volts
         # channels.amp(1. * units.V)
         self.card.write_setup()
 
