@@ -207,6 +207,18 @@ class AwgConnection():
             card._closed = True
             raise AwgConnectionError(
                 f"Could not connect to the {self._awg_label} at {self._awg_ip}: {awg_driver_error_text()}")
+        # A handle is not yet a working connection: since 2026-12-11 the netbox
+        # has at times handed one back whose card reads 0 modules / 0 channels
+        # (no driver error), and the setup then failed at spcm.Channels with
+        # "(SPC_CHENABLE, 0) -> value not allowed". Check before the setup, so
+        # it is reported as what it is and retried with a fresh connection.
+        n_channels = card.num_channels()
+        if n_channels <= 0:
+            # connect()'s failure path closes it (bounded) before the retry.
+            self.card = card
+            raise AwgConnectionError(
+                f"the {self._awg_label} at {self._awg_ip} opened but reports {n_channels} channels "
+                f"(card type {card.get_i(spcm.SPC_PCITYP):#x}): the connection did not come up fully")
         return card
 
     def close(self, timeout=None, when=""):

@@ -38,6 +38,7 @@ call (e.g. ``write_traps``).
 
 from __future__ import annotations
 
+import faulthandler
 import importlib
 import json
 import os
@@ -51,6 +52,11 @@ from typing import Callable
 
 AGENT_MODULE = "waxx.util.device_state.connection_agent"
 MARKER = "@@agent "
+
+#: A driver command still running after this long gets its stack dumped to
+#: stderr (the server log); below the server's shortest command timeout
+#: (the AWG open, 30 s) so the dump lands before the kill.
+T_STACK_DUMP = 20.
 
 #: The commands every driver has; ``COMMANDS`` adds its own.
 BASE_COMMANDS = ("open", "close", "status")
@@ -108,6 +114,20 @@ def _driver_state(driver) -> dict:
     return {"open": is_open, "detail": detail}
 
 
+def _arm_stack_dump() -> None:
+    try:
+        faulthandler.dump_traceback_later(T_STACK_DUMP, repeat=False, file=sys.stderr)
+    except Exception:            # a stderr with no file descriptor (in-process tests)
+        pass
+
+
+def _disarm_stack_dump() -> None:
+    try:
+        faulthandler.cancel_dump_traceback_later()
+    except Exception:
+        pass
+
+
 def agent_main(spec: str, kwargs: dict) -> None:
     """The agent: build the driver, serve commands until "exit" or EOF, close
     the driver if it is still open, and leave without waiting for driver
@@ -151,12 +171,19 @@ def agent_main(spec: str, kwargs: dict) -> None:
             send({"id": rid, "ok": False, "error": f"unknown command {cmd!r}",
                   **_driver_state(driver)})
             continue
+        # A driver call that hangs is killed by the server without a word (the
+        # AWG open: "open did not answer within 30 s", 2026-12).  Dump every
+        # thread's stack to stderr (the server log) first, so the log says
+        # which call it was stuck in.
+        _arm_stack_dump()
         try:
             result = None if cmd == "status" else getattr(driver, cmd)(**call_kwargs)
         except BaseException as e:
+            _disarm_stack_dump()
             traceback.print_exc()
             send({"id": rid, "ok": False, "error": _error_text(e), **_driver_state(driver)})
             continue
+        _disarm_stack_dump()
         send({"id": rid, "ok": True, "result": result, **_driver_state(driver)})
 
     try:
