@@ -334,7 +334,7 @@ class SDG6000X_CH():
                   frequency_end=dv,
                   frequency_step=1.e6,
                   reset=False):
-        T = 0.1
+        T = 0.03
 
         # The sweep starts from the frequency the hardware is actually at. If
         # that cannot be read there is nothing safe to do: report and leave
