@@ -30,6 +30,8 @@ Modules
 :mod:`.ramsey_phase`  ``ramsey_light_shift``, ``RamseyLightShift`` and
                       ``probe_offset_from_midpoint`` (``fit_fringe`` etc. re-exported
                       from :mod:`waxa.analysis.ramsey`).
+:mod:`.apd_slope`     light shift per integrated photodiode rate (import it by name).
+:mod:`.apd_fringes`   the light shift from each photodiode read (import it by name).
 :mod:`.plotting`      the fringe grid and the light shift versus scan plot.
 """
 

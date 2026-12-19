@@ -143,6 +143,14 @@ def _queue_restart_monitor(restart_monitor):
 
 
 class Expt(Scanner, Dealer, Scribe):
+    # Set `self._extreme_emccd_gain = True` in an experiment (before
+    # finish_prepare) to allow an Andor EM gain above 300 for its run: EM
+    # advanced mode, up to 1000, where bright light can permanently damage the
+    # EMCCD. Without it liveOD refuses such a run at INIT_RUN and says why in
+    # its terminal. Copied into camera_params.extreme_emccd_gain (and so into
+    # camera_params/ in the file) by finish_prepare_wax.
+    _extreme_emccd_gain = False
+
     def __init__(self,
                  setup_camera=True,
                  save_data=True,
@@ -268,6 +276,31 @@ class Expt(Scanner, Dealer, Scribe):
         except Exception as e:
             print(f"[queue] note: could not say hello to the run queue ({e!r})")
 
+    def _apply_extreme_emccd_gain(self):
+        """Copy the experiment's ``_extreme_emccd_gain`` (bool) into an Andor's
+        camera_params, for every run: the request liveOD checks, and what
+        camera_params/ in the file records. Any other camera: nothing."""
+        cp = self.camera_params
+        if getattr(cp, 'camera_type', None) != 'andor':
+            return
+        extreme = self._extreme_emccd_gain
+        if not isinstance(extreme, (bool, np.bool_)):
+            raise TypeError(f"self._extreme_emccd_gain must be True or False, "
+                            f"not {extreme!r}")
+        if extreme and os.environ.get("WAXX_OWNER", "").strip().lower() == "agent":
+            # Lab rule (.claude/lab-rules.md): an agent never runs extreme EM
+            # gain. An agent's run has WAXX_OWNER=agent (its shell, and the
+            # queue's launch of its job); refused before INIT_RUN.
+            raise RuntimeError(
+                "self._extreme_emccd_gain = True is refused for an agent's run "
+                "(WAXX_OWNER=agent): agents never use EM gain above 300. Only a person "
+                "may run it, from their own session.")
+        cp.extreme_emccd_gain = bool(extreme)
+        if cp.extreme_emccd_gain:
+            print(f"!! self._extreme_emccd_gain = True: EM gain above 300 allowed for this "
+                  f"run (requested {getattr(cp, 'gain', '?')}); EM advanced mode, where "
+                  f"bright light can permanently damage the EMCCD.")
+
     def finish_prepare_wax(self,shuffle=True,N_repeats=[]):
         """
         To be called at the end of prepare. 
@@ -294,6 +327,7 @@ class Expt(Scanner, Dealer, Scribe):
             self.monitor.init_monitor()
             self._adopt_monitor_snapshot()
 
+        self._apply_extreme_emccd_gain()
         self.init_xvars(shuffle,N_repeats)
 
         # the Adjust panel's specs, from the params as prepare() left them
@@ -320,18 +354,23 @@ class Expt(Scanner, Dealer, Scribe):
                 "Start the liveOD GUI before running experiments."
             )
 
-        from waxx.util.device_state import queue_gate
-        if not queue_gate.is_warm():
-            # cold: the same moment INIT_RUN always had
-            self.claim()
-        else:
-            # warm: nothing that touches the machine; liveOD only checks the
-            # run could start (RESERVE_RUN creates nothing). The ARTIQ Core
-            # hook runs claim() after the compile and the queue's GO.
-            self._reserve_warm_run()
-            queue_gate.register_claim(self.claim)
+        self._arrange_claim()
 
     # ---- the claim -----------------------------------------------------------
+
+    def _arrange_claim(self):
+        """Cold: claim now, or on a thread beside the kernel compile
+        (claim_overlap: a cold queue launch with WAXX_CLAIM_OVERLAP on and a
+        kernel run()). Warm: touch nothing, have liveOD check the run could
+        start; the ARTIQ Core hook claims after the compile and GO."""
+        from waxx.util.device_state import queue_gate, claim_overlap
+        if queue_gate.is_warm():
+            self._reserve_warm_run()
+            queue_gate.register_claim(self.claim)
+        elif claim_overlap.applies_to(self):
+            claim_overlap.defer_claim(self.claim)
+        else:
+            self.claim()
 
     def claim(self):
         """Take the machine for this run, once (later calls do nothing).
@@ -358,6 +397,10 @@ class Expt(Scanner, Dealer, Scribe):
         self.claim_hardware()
         # overloaded per machine; the last moment before the run id
         self.pre_init_run()
+
+        # an overlapped claim stops here, before any run id, if its compile failed
+        from waxx.util.device_state import claim_overlap
+        claim_overlap.check_not_cancelled()
 
         self._start_liveod_run()
         self._run_started = True
@@ -999,11 +1042,23 @@ class Expt(Scanner, Dealer, Scribe):
                                                       like=getattr(self.params, key, None)))
                 applied.discard(key)
 
+    def _settle_overlapped_claim(self):
+        """claim_overlap at end: a deferred claim no kernel started runs now,
+        as a cold finish_prepare would have; an overlapped claim's timings go
+        in the run file ('claim_overlap'). No-op otherwise."""
+        from waxx.util.device_state import claim_overlap
+        if not getattr(self, "_claimed", True):
+            claim_overlap.run_claim_now()
+        report = claim_overlap.report()
+        if report:
+            self._extra_file_texts["claim_overlap"] = json.dumps(report)
+
     def end_wax(self, expt_filepath,
                 notify=True,
                 restart_monitor=True):
 
         restart_monitor = _queue_restart_monitor(restart_monitor)
+        self._settle_overlapped_claim()
         # A warm-launched run claims at its first kernel (the ARTIQ Core
         # hook). One whose run() never reached a kernel never claimed: no
         # liveOD run, no fence -- nothing to end, and nothing must pretend.

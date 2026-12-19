@@ -703,7 +703,7 @@ class CompositeDevice:
     pill_ops: tuple | None = None
 
     def pill_click_ops(self) -> tuple:
-        """(op when off, op when on) for the collapsed header's button; ``""``
+        """(op when off, op when on) for the card header's button; ``""``
         = none."""
         if self.pill_ops is not None:
             return tuple(self.pill_ops)

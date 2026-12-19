@@ -66,6 +66,9 @@ class ExptParams(ExptParamsWaxa):
         # 0. means UNCALIBRATED -- lightshift_to_v_target raises on it rather
         # than servoing to a meaningless power.
         self.slope_imaging_lightshift_per_v_per_t = 0.  # Hz per (V/s)
+        # relative factor on that slope for the dispersive-imaging SLM spot (the slope is calibrated with
+        # the SLM flat, as in absorption imaging); the lab layer applies it in dispersive runs. 1. = none.
+        self.factor_imaging_lightshift_dispersive_spot = 1.
 
         # stabilize_lightshift sizes its own integration window instead of using
         # t_apd_imaging_check: since v = (f_lightshift/slope) * t, the window is

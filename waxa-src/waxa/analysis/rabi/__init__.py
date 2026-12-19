@@ -30,6 +30,8 @@ Modules
 :mod:`.rabi_fit`   ``fit_rabi``, ``rabi``, ``RabiFit``, ``rabi_model``.
 :mod:`.linearize`  ``linearize``, ``linearize_signal``, ``SignalMapping``.
 :mod:`.plotting`   ``plot_rabi``, ``plot_linearization``.
+:mod:`.posterior`  ``RabiPosterior``, ``RabiJointPosterior``: the Rabi frequency from a train of weakly
+                   read pulses (import it by name; :mod:`.posterior_cli` is its command line).
 :mod:`.dead_time`  ``fit_split_pulse_dead_time``: the dead time from split pulses (N sub-pulses
                    at a fixed commanded total), separate from the Rabi rate.
 """

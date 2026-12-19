@@ -337,7 +337,7 @@ def test_lamp_is_a_button_that_flips_its_channel(panel):
     assert button.isEnabled()
 
 
-def test_the_collapsed_header_button_is_off_while_on_and_on_while_off(panel):
+def test_the_header_button_is_off_while_on_and_on_while_off(panel):
     card = _card(panel)
     card.set_collapsed(True)
     assert card.state_pill.text() == "ON" and not card.state_pill.isEnabled()  # only shows
@@ -355,7 +355,7 @@ def test_the_collapsed_header_button_is_off_while_on_and_on_while_off(panel):
     assert panel._sender.sent[-1]["args"] == {"v": pytest.approx(2.0)}
     assert panel.confirm_answers == []                              # switching on: no question either
     card.set_collapsed(False)
-    assert card.quick_button.isHidden()                             # open: the card's buttons
+    assert not card.quick_button.isHidden()                         # open: still in the header
     card.set_collapsed(True)
     assert not card.quick_button.isHidden()
 

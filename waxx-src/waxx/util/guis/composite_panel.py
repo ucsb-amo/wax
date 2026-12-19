@@ -927,9 +927,9 @@ class _HoverWatcher(QObject):
 
 
 class CompositeCard(QFrame):
-    """One device: header (collapse, title, state pill, while collapsed a button
-    for the op it would most likely want, ⋯), chips, rows, watchdog line,
-    footer."""
+    """One device: header (collapse, title, state pill, a button for the op it
+    would most likely want -- shown open or collapsed, ⋯), chips, rows,
+    watchdog line, footer."""
 
     def __init__(self, panel: "CompositePanel", device: cmp.CompositeDevice):
         super().__init__()
@@ -1290,7 +1290,7 @@ class CompositeCard(QFrame):
         self.body.setVisible(not self._collapsed)
         self.chevron.setText("▸" if self._collapsed else "▾")
         self.summary.setVisible(self._collapsed)
-        self.quick_button.setVisible(self._collapsed and bool(self.quick_button.text()))
+        self.quick_button.setVisible(bool(self.quick_button.text()))
         self.updateGeometry()
         self.panel.relayout()
 
@@ -1457,10 +1457,10 @@ class CompositeCard(QFrame):
             item.setEnabled(allowed and key not in self._pending_ops)
         self._refresh_clicks(allowed, why)
 
-    # -- lamps and the collapsed header's button ---------------------------------------
+    # -- lamps and the header's button ---------------------------------------
 
     def pill_action(self) -> str:
-        """The op reference the collapsed header's button sends now: the "on"
+        """The op reference the header's button sends now: the "on"
         op while off, the "off" op while anything is on; ``""`` when the state
         is unknown or the device has no op for it."""
         level = "hazard" if self.hazard else self.status.level
@@ -1507,7 +1507,7 @@ class CompositeCard(QFrame):
         ok, line = self._op_click(ref, allowed, why) if ref else (False, "")
         card, key = self.panel.resolve_ref(self, ref) if ref else (None, "")
         self.quick_button.setText(card.device.get_op(key).label if card is not None else "")
-        self.quick_button.setVisible(self._collapsed and card is not None)
+        self.quick_button.setVisible(card is not None)      # open or collapsed
         self.quick_button.setEnabled(ok)
         self.quick_button.setToolTip(line)
 

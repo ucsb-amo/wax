@@ -234,9 +234,15 @@ def _refused(be, fake, values, purpose, field, words):
     ("live", dict(trigger_mode="ext"), "trigger_mode", "live streaming accepts only"),
     ("run", dict(sensor_roi=(0, 256, 0, 512, 1, 1)), "sensor_roi", "only the full frame"),
     ("live", dict(sensor_roi=(0, 512, 0, 512, 2, 2)), "sensor_roi", "binning 2x2"),
-    ("run", dict(gain=301), "gain", "never above 300"),
+    ("run", dict(gain=301), "gain", "self._extreme_emccd_gain = True"),
+    ("run", dict(gain=301, extreme_emccd_gain=False), "gain", "self._extreme_emccd_gain = True"),
+    ("run", dict(gain=1001, extreme_emccd_gain=True), "gain", "never above 1000"),
+    ("run", dict(gain=500, extreme_emccd_gain=True, em_advanced=0), "em_advanced", "pinned to 1"),
+    ("run", dict(extreme_emccd_gain="yes"), "extreme_emccd_gain", "not True or False"),
     ("live", dict(gain=101), "gain", "above the live cap 100"),
     ("live", dict(gain=301, em_gain_unlocked=True), "gain", "never above 300"),
+    ("live", dict(gain=301, em_gain_unlocked=True, extreme_emccd_gain=True), "gain",
+     "never above 300"),
     ("run", dict(vs_speed=0, vs_amp=0), "vs_speed, vs_amp", "run 80708"),
     ("live", dict(vs_speed=0, vs_amp=0), "vs_speed, vs_amp", "transfers no charge"),
     ("live", dict(shutter="auto"), "shutter", "never 'auto'"),
@@ -266,6 +272,21 @@ def test_unlock_lifts_the_live_cap(backend):
     be, fake = backend
     be.apply(dict(LIVE, gain=250, em_gain_unlocked=True), "live")
     assert fake.hw["em_gain"] == 250
+
+
+def test_extreme_gain_run_uses_advanced_mode_and_the_next_apply_leaves_it(backend):
+    be, fake = backend
+    rb = be.apply(dict(RUN, gain=800, extreme_emccd_gain=True), "run")
+    assert fake.hw["em_advanced"] == 1 and fake.hw["em_gain"] == 800
+    assert rb["gain"] == Readback(800, "hw") and rb["em_advanced"] == Readback(1, "hw")
+    be.apply(RUN, "run")                                      # 300, no opt-in
+    assert fake.hw["em_advanced"] == 0 and fake.hw["em_gain"] == 300
+    be.apply(dict(RUN, gain=800, extreme_emccd_gain=True), "run")
+    be.apply(LIVE, "live")
+    assert fake.hw["em_advanced"] == 0 and fake.hw["em_gain"] == 50
+    # the opt-in alone changes nothing at or below 300
+    be.apply(dict(RUN, extreme_emccd_gain=True), "run")
+    assert fake.hw["em_advanced"] == 0
 
 
 def test_status_keys_and_owner_settings(backend):
@@ -530,3 +551,72 @@ def test_conforms_to_the_beacon_backend_contract(monkeypatch, tmp_path):
     rep = conformance.check_backend(be, live=LIVE, run=RUN, trigger=fake.trigger)
     assert "run_diagnostics" in rep["optional"]
     assert rep["frame_shape"] == (512, 512) and rep["frame_dtype"] == "uint16"
+
+
+# -- parking: the shutter of an idle camera -------------------------------------------------------
+@pytest.fixture
+def sleeps(monkeypatch):
+    """The backend's waits for the shutter to open (recorded, not slept)."""
+    import beacon.drivers.andor.backend as be_mod
+    out = []
+    monkeypatch.setattr(be_mod.time, "sleep", out.append)
+    return out
+
+
+def test_park_closes_the_shutter_and_a_start_opens_it_before_acquiring(backend, sleeps):
+    import beacon.drivers.andor.backend as be_mod
+    be, fake = backend
+    be.apply(dict(LIVE, shutter="open"), "live")
+    assert SHUTTER_MODE[fake.hw["shutter"][1]] == "open" and not be.parked
+    assert be.park() is True and be.parked
+    assert SHUTTER_MODE[fake.hw["shutter"][1]] == "closed"
+    assert be.read_settings()["shutter"] == Readback("closed", "commanded")
+    sleeps.clear()
+    start = len(fake.log)
+    be.start_acquisition("live")
+    names = [n for n, _ in fake.log[start:]]
+    assert names.index("SetShutterEx") < names.index("StartAcquisition")
+    assert SHUTTER_MODE[fake.hw["shutter"][1]] == "open" and not be.parked
+    # waited for it to open: the fake's 27 ms minimum opening time is under the floor
+    assert sleeps == [be_mod.SHUTTER_OPEN_WAIT_MIN_S] == [be.shutter_open_wait_s()]
+    be.stop_acquisition()
+
+
+def test_a_start_after_park_restores_a_closed_profile_shutter_without_waiting(backend, sleeps):
+    be, fake = backend
+    be.apply(LIVE, "live")                                      # LIVE: shutter "closed"
+    assert be.park() is True
+    sleeps.clear()
+    be.start_acquisition("snap")
+    assert SHUTTER_MODE[fake.hw["shutter"][1]] == "closed" and sleeps == []
+    be.retrieve(1.0)
+
+
+def test_an_apply_unparks_with_its_own_shutter(backend, sleeps):
+    be, fake = backend
+    be.apply(LIVE, "live")
+    be.park()
+    sleeps.clear()
+    be.apply(RUN, "run")                                        # a run arms: shutter open
+    assert not be.parked and SHUTTER_MODE[fake.hw["shutter"][1]] == "open"
+    assert sleeps == [be.shutter_open_wait_s()]
+    sleeps.clear()
+    be.apply(RUN, "run")                                        # open already: no wait
+    assert sleeps == []
+
+
+def test_no_park_while_acquiring(backend):
+    be, fake = backend
+    be.apply(dict(LIVE, shutter="open"), "live")
+    be.start_acquisition("live")
+    start = len(fake.log)
+    assert be.park() is False and not be.parked
+    assert [n for n, _ in fake.log[start:] if n.startswith("SetShutter")] == []
+    be.stop_acquisition()
+
+
+def test_no_park_without_shutter_control(make_backend):
+    be, fake = make_backend(sdk_kwargs=dict(has_shutter=False))
+    be.apply(LIVE, "live")
+    assert be.park() is False and not be.parked
+    assert fake.calls("SetShutter") == [] and fake.calls("SetShutterEx") == []

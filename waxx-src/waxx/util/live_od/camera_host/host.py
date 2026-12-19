@@ -16,7 +16,8 @@ the cameras in ``LiveODConfig.camera_host_claim_on_start``.
     begin_run(token, key, capture_images, camera_params)  INIT_RUN, before the
         run file is reserved: validate the run profile, borrow the camera from
         the server that has it (a Basler from the beacon server, the Andor from
-        the SLM spot finder; bounded), lock the camera with the token
+        the Andor camera server or the SLM spot finder; bounded), lock the
+        camera with the token
     note_run_id(token, run_id)                            once the id is known
     arm_run(token, camera_params, n_img) -> Future[ArmResult]
         the first WAIT_CAM_READY: apply the full run profile, start the
@@ -24,7 +25,10 @@ the cameras in ``LiveODConfig.camera_host_claim_on_start``.
     attach_run(token) -> HostCameraHandle                 the camera thread's "camera"
     end_run(token, reason) -> RunSummary                  END_RUN / ABORT_RUN /
         a superseding INIT_RUN: disarm and unlock; the camera stays idle at the
-        run's settings (Q5) -- no stream resumes
+        run's settings (Q5) -- no stream resumes -- and its worker parks it
+        once idle ``PARK_AFTER_S`` (beacon.camera.worker: the Andor's shutter
+        closes; a live stream started later opens it first).  So does a stream
+        stopped because no requester is left.
     operator_release(key)                                 the operator ends a hold
 
 A RESET keeps the lock (T10): the kernel may still be triggering.
@@ -82,6 +86,7 @@ from beacon.camera.schema import (ANDOR_EMCCD, ANDOR_LIVE_EM_GAIN_CAP, BASLER_US
                                   RunProfileError, build_live_profile, build_run_profile,
                                   check_constraints, normalize_value, refusals, to_wire)
 from beacon.camera.worker import LockedError
+from beacon.drivers.andor.category import ANDOR_EM_GAIN_MAX
 
 from waxx.util.live_od.camera_host.sinks import RunSink
 from waxx.util.live_od.log import VERBOSE
@@ -289,6 +294,12 @@ class _Run:
     clamps: dict = field(default_factory=dict)
     sink: Optional[RunSink] = None
     handle: Any = None
+    # the first frame's timeout runs from the experiment's camera-ready answer,
+    # not from the arm, when the arm was started early (at INIT_RUN)
+    first_frame_clock_deferred: bool = False
+    t_ready_mono: Optional[float] = None
+    # EM gain above 300 already set back to 300 (a dead experiment, or the end)
+    extreme_undone: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -350,23 +361,19 @@ class HostServerCore(CameraServerCore):
 # ---------------------------------------------------------------------------
 
 def refuse_combos_from(constraints) -> tuple:
-    """``EMCCDBackend(refuse_combos=...)`` from schema Constraints whose every
-    condition is an equality (e.g. the DU897's vs_speed == 0 and vs_amp == 0)."""
-    out = []
-    for c in constraints or ():
-        if getattr(c, "level", "") != "refuse":
-            continue
-        conds = tuple(getattr(c, "when", ()) or ())
-        if conds and all(len(w) == 3 and w[1] == "==" for w in conds):
-            out.append((tuple((k, v) for k, _, v in conds), c.reason))
-    return tuple(out)
+    """``beacon.drivers.andor.backend.refuse_combos_from`` (kept under this name)."""
+    from beacon.drivers.andor.backend import refuse_combos_from as _convert
+    return _convert(constraints)
 
 
 def default_backend_factory(spec: CameraSpec, constraints=(), live_em_gain_cap=ANDOR_LIVE_EM_GAIN_CAP):
     """The backend for ``spec``, built on its worker thread at first open."""
     if spec.camera_type == "andor":
-        from waxx.control.cameras.emccd_backend import EMCCDBackend
-        return EMCCDBackend(serial=None, refuse_combos=refuse_combos_from(constraints),
+        # serial: the camera_params' serial_no, checked at open (a camera that
+        # reports another is refused); none given, none checked
+        from beacon.drivers.andor.backend import EMCCDBackend
+        return EMCCDBackend(serial=spec.serial or None,
+                            refuse_combos=refuse_combos_from(constraints),
                             live_em_gain_cap=live_em_gain_cap)
     if spec.camera_type == "basler":
         from beacon.camera.basler_backend import BaslerBackend
@@ -384,6 +391,9 @@ def camera_specs(params_list) -> list:
             serial = _s(getattr(p, "serial_no", ""))
             cat, cid = BASLER_USB, f"{BASLER_USB.name}:{serial}"
         elif ctype == "andor":
+            # andor_emccd:<serial> -- the id the Andor camera server
+            # (beacon.andor) and the SLM spot finder serve it under, so liveOD
+            # borrows it from whichever has it; no serial: andor_emccd:<key>
             serial = _s(getattr(p, "serial_no", "") or getattr(p, "serial", "") or "")
             cat, cid = ANDOR_EMCCD, f"{ANDOR_EMCCD.name}:{serial or key}"
         else:
@@ -881,6 +891,23 @@ class CameraHost:
             run = self._runs.get(token)
             return run.arm_future if run is not None else None
 
+    def defer_first_frame_clock(self, token: str) -> None:
+        """The run's camera is armed ahead of the experiment (at INIT_RUN, during
+        the compile): its camera thread's first-frame timeout does not run until
+        start_first_frame_clock."""
+        with self._lock:
+            run = self._runs.get(token)
+            if run is not None:
+                run.first_frame_clock_deferred = True
+
+    def start_first_frame_clock(self, token: str) -> None:
+        """The experiment was told the camera is ready (WAIT_CAM_READY): from now
+        on it may trigger, and the first frame's timeout runs."""
+        with self._lock:
+            run = self._runs.get(token)
+            if run is not None and run.t_ready_mono is None:
+                run.t_ready_mono = time.monotonic()
+
     def run_armed(self, token: str) -> bool:
         with self._lock:
             run = self._runs.get(token)
@@ -1151,7 +1178,9 @@ class CameraHost:
     def end_run(self, token: str, reason: str = "END_RUN") -> RunSummary:
         """The run's hold on its camera ends: disarm (whatever is still in the
         camera is read), unlock.  The camera stays idle at the run's settings
-        (no stream resumes).  An unknown token: an empty summary."""
+        (no stream resumes), except an Andor EM gain above 300, which is set back
+        to 300 with advanced mode off first (_undo_extreme_em_gain).  An unknown
+        token: an empty summary."""
         token = str(token)
         with self._lock:
             run = self._runs.pop(token, None)
@@ -1178,6 +1207,8 @@ class CameraHost:
                 # read after the disarm, which keeps the fault (and catches one in
                 # the drain); the unlock reopens the camera
                 run_fault = str(ws["error"] or "driver error")
+            else:
+                self._undo_extreme_em_gain(run, w, token, reason, errors)
             try:
                 w.call("unlock", END_RUN_OP_S, token=token)
             except Exception as exc:
@@ -1214,6 +1245,66 @@ class CameraHost:
                               f"the camera stays idle at the run's settings")
         self._bump()
         return summary
+
+    def _undo_extreme_em_gain(self, run: _Run, w, token: str, reason: str, errors: list) -> None:
+        """A run that asked for EM gain above 300 (EM advanced mode, the
+        experiment's ``_extreme_emccd_gain``): its own profile again at gain 300,
+        advanced mode off, before the lock goes, however the run ended (END_RUN,
+        ABORT_RUN, superseded, reset).  Only once it was armed: before that the
+        camera never had the gain.  A run that faulted needs none of this: the
+        unlock reopens the camera, and an open sets advanced mode off."""
+        asked = self._extreme_gain_asked(run)
+        if asked is None:
+            return
+        run.extreme_undone = True        # one attempt per run; a failure is logged loudly
+        safe = dict(run.plan.profile, gain=ANDOR_EM_GAIN_MAX, extreme_emccd_gain=False)
+        try:
+            rb = plain_readback(w.call("apply", END_RUN_OP_S, values=safe, purpose="run",
+                                       token=token))
+        except Exception as exc:
+            errors.append(f"EM gain back to {ANDOR_EM_GAIN_MAX}: {type(exc).__name__}: {exc}")
+            logger.error(f"camera host: run {run.run_id} on {run.key} ({reason}): could NOT set "
+                         f"the EM gain back to {ANDOR_EM_GAIN_MAX} after EM gain {asked} "
+                         f"(advanced mode may still be on): {type(exc).__name__}: {exc}")
+            return
+        logger.warning(f"camera host: run {run.run_id} on {run.key} ended ({reason}): EM gain "
+                       f"set back from {asked} to {rb.get('gain')!r}, EM advanced mode "
+                       f"{rb.get('em_advanced')!r} (off)")
+
+    @staticmethod
+    def _extreme_gain_asked(run: _Run) -> Optional[int]:
+        """The EM gain above 300 this run armed the Andor with and that is not
+        set back yet; None otherwise."""
+        plan = run.plan
+        if (plan is None or run.arm_future is None or run.extreme_undone or not run.locked
+                or getattr(run.category, "name", "") != ANDOR_EMCCD.name):
+            return None
+        try:
+            asked = int(plan.profile.get("gain", 0) or 0)
+        except (TypeError, ValueError):
+            return None
+        return asked if asked > ANDOR_EM_GAIN_MAX else None
+
+    def extreme_gain_pending(self, token: str) -> bool:
+        """The run holds the Andor at an EM gain above 300 not set back yet
+        (cheap: no camera call)."""
+        run = self._run_of(str(token))
+        return run is not None and self._extreme_gain_asked(run) is not None
+
+    def undo_extreme_em_gain(self, token: str, reason: str) -> bool:
+        """Set the run's Andor back to EM gain 300, advanced mode off, now,
+        while the run stays open (liveOD, when the run's experiment process is
+        gone without a word: its run is closed later, by a Reset or the next
+        run, and must not sit at the high gain until then). The camera's run
+        acquisition stops (the apply is a full state). True when it was done."""
+        run = self._run_of(str(token))
+        if run is None or self._core is None or self._extreme_gain_asked(run) is None:
+            return False
+        errors: list = []
+        self._undo_extreme_em_gain(run, self._core.worker(run.camera_id), str(token), reason,
+                                   errors)
+        self._bump()
+        return not errors
 
     def abort_run(self, token: str) -> RunSummary:
         return self.end_run(token, "ABORT_RUN")

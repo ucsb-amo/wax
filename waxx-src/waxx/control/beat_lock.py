@@ -9,6 +9,7 @@ from waxx.control.artiq import DDS, TTL_OUT, DAC_CH, DummyCore
 from waxx.control.integrator import Integrator
 from waxx.config.expt_params import ExptParams
 from waxx.config.sampler_id import sampler_frame
+from waxx.config.data_vault import DataContainer
 from waxx.util.artiq.async_print import aprint
 
 dv = -10.e9
@@ -416,9 +417,17 @@ class BeatLockImagingPID(BeatLockImaging):
                  N_beatref_mult=di,
                  beatref_sign=di,
                  frequency_minimum_beat=dv,
-                 expt_params=ExptParams()):
+                 expt_params=ExptParams(),
+                 setpoint_data_container=DataContainer):
 
         self.dds_pid = dds_pid
+
+        # Per-shot record of the imaging PID set point (V, the set_power value) the APD servo left on
+        # the DAC: stabilize_power and acquire_rate (so also acquire_power and stabilize_lightshift)
+        # put it here when they return. The lab layer passes the 1-value float container it saves
+        # (kexp: data.imaging_servo_setpoint, given in kexp.base.devices). The default is the class
+        # placeholder, like the device defaults above: calling the servo needs a real container.
+        self._setpoint_dc = setpoint_data_container
 
         self.dac_pid = dac_pid_setpoint
         self.ttl_pid_int_clear = pid_int_clear_ttl
@@ -435,6 +444,22 @@ class BeatLockImagingPID(BeatLockImaging):
         # of the same sampler are reachable from the imaging object.
         self.sampler = sampler
         self._core = core
+
+        # True only in a run whose configuration puts the APD stage IN, so the
+        # APD sees the imaging beam. The lab layer sets it after building this
+        # object (kexp: Base, from its run config); a stage left wherever the
+        # last run put it counts as not in. The APD imaging-power servo
+        # (stabilize_power, calibrate_power_map, acquire_rate, acquire_power,
+        # stabilize_lightshift) raises unless it is True. In any other run, set
+        # the imaging PID set point directly with set_power.
+        self.apd_stage_in = False
+
+        # Multiplies p.slope_imaging_lightshift_per_v_per_t in every light shift <-> APD conversion
+        # (lightshift_to_t_integration, lightshift_to_v_target, v_to_lightshift, stabilize_lightshift).
+        # The slope is calibrated with one imaging-path configuration; another one (e.g. a different
+        # SLM phase spot in front of the APD) changes the APD signal per unit light at the atoms by a
+        # relative factor. The lab layer sets it per run (kexp: Base, from the imaging type). 1. = none.
+        self.lightshift_slope_factor = 1.
 
         # Cached power map, fit by calibrate_power_map:
         #
@@ -584,9 +609,26 @@ class BeatLockImagingPID(BeatLockImaging):
         return v
 
     @kernel
+    def _require_apd_stage_in(self):
+        """Raise unless this run has the APD stage in (see apd_stage_in).
+
+        Called first by every method that servoes the imaging power on the
+        APD. Without the stage in, the APD does not see the imaging beam, and
+        the servo would drive the set point on a reading of no light. The raise
+        happens inside the kernel when the method is called; an exception there
+        runs no cleanup, so call the servo at the start of a shot.
+        """
+        if not self.apd_stage_in:
+            raise ValueError("The APD imaging-power servo works only in a run with the APD stage in. "
+                             "Set the imaging PID set point directly with set_power instead.")
+
+    @kernel
     def stabilize_power(self, v_target, t_integration=dv) -> TTuple([TInt32, TFloat]):
         """Servo the imaging PID setpoint until the integrated APD signal
         (light minus dark) equals v_target.
+
+        Only in a run with the APD stage in (apd_stage_in); raises otherwise.
+        Elsewhere set the PID set point directly with set_power.
 
         check -> single multiplicative ratio jump -> P/I feedback.
 
@@ -616,6 +658,7 @@ class BeatLockImagingPID(BeatLockImaging):
             is returned to its best-measured setpoint rather than left wherever
             the last iteration landed, so frac_err is the smallest error seen.
         """
+        self._require_apd_stage_in()
         if v_target <= 0.:
             raise ValueError("stabilize_power needs a strictly positive target integrated APD voltage.")
 
@@ -737,6 +780,7 @@ class BeatLockImagingPID(BeatLockImaging):
                        "V, frac err =", frac_err)
             self._core.break_realtime()
 
+        self._setpoint_dc.put_data(self.dac_pid.v)   # the set point this shot uses (see __init__)
         return n_iter, frac_err
 
     @kernel
@@ -930,6 +974,8 @@ class BeatLockImagingPID(BeatLockImaging):
                             N_points=di) -> TFloat:
         """Probe the imaging power map and cache an affine fit of it.
 
+        Only in a run with the APD stage in (apd_stage_in); raises otherwise.
+
         Measures rate = (v_light - v_dark)/t at N_points settings of the PID
         setpoint, fits rate = a*v_pd + b on the host, and caches (a, b). After
         this, acquire_rate reaches any target in one open-loop jump instead of
@@ -970,6 +1016,7 @@ class BeatLockImagingPID(BeatLockImaging):
             jump cannot land inside threshold and the corrections in
             acquire_rate are doing the actual work.
         """
+        self._require_apd_stage_in()
         t = t_probe
         if t <= 0.:
             t = self.p.t_apd_imaging_check
@@ -1098,6 +1145,8 @@ class BeatLockImagingPID(BeatLockImaging):
         """Set the imaging power so the integrated APD signal rate (V/s) equals
         rate_target, by inverting the cached power map.
 
+        Only in a run with the APD stage in (apd_stage_in); raises otherwise.
+
         invert the map -> jump -> averaged verify -> Newton corrections.
 
         This is the fit-based alternative to stabilize_power. The jump is
@@ -1146,6 +1195,7 @@ class BeatLockImagingPID(BeatLockImaging):
             its best-measured setpoint rather than left where the last
             correction put it.
         """
+        self._require_apd_stage_in()
         if rate_target <= 0.:
             raise ValueError("acquire_rate needs a strictly positive target rate.")
 
@@ -1286,6 +1336,7 @@ class BeatLockImagingPID(BeatLockImaging):
             self._core.break_realtime()
 
         self._fit_shots += 1
+        self._setpoint_dc.put_data(self.dac_pid.v)   # the set point this shot uses (see __init__)
         return n_iter, frac_err
 
     @kernel
@@ -1340,7 +1391,7 @@ class BeatLockImagingPID(BeatLockImaging):
         Returns:
             TFloat: Integration window, seconds.
         """
-        slope = self.p.slope_imaging_lightshift_per_v_per_t
+        slope = self.p.slope_imaging_lightshift_per_v_per_t * self.lightshift_slope_factor
         if slope <= 0.:
             raise ValueError("slope_imaging_lightshift_per_v_per_t is unset -- run the light shift calibration notebook.")
         if frequency_lightshift <= 0.:
@@ -1384,7 +1435,7 @@ class BeatLockImagingPID(BeatLockImaging):
         Returns:
             TFloat: Target integrated APD voltage (light minus dark), in volts.
         """
-        slope = self.p.slope_imaging_lightshift_per_v_per_t
+        slope = self.p.slope_imaging_lightshift_per_v_per_t * self.lightshift_slope_factor
         if slope <= 0.:
             # 0. is the uncalibrated default. Raising here rather than returning
             # 0./inf keeps a missing calibration from reaching stabilize_power as
@@ -1406,12 +1457,15 @@ class BeatLockImagingPID(BeatLockImaging):
         """
         if t_integration <= 0.:
             raise ValueError("v_to_lightshift needs a strictly positive integration time.")
-        return self.p.slope_imaging_lightshift_per_v_per_t * v_signal / t_integration
+        return self.p.slope_imaging_lightshift_per_v_per_t * self.lightshift_slope_factor * v_signal / t_integration
 
     @kernel
     def stabilize_lightshift(self, frequency_lightshift) -> TTuple([TInt32, TFloat, TFloat]):
         """Set the imaging PID setpoint so the imaging light shift at the atoms
         equals frequency_lightshift.
+
+        Only in a run with the APD stage in (apd_stage_in); raises otherwise.
+        Elsewhere set the PID set point directly with set_power.
 
         Sizes the integration window, then dispatches: acquire_rate when
         p.imaging_power_use_fit (the default -- invert a cached map, jump, and
@@ -1440,6 +1494,7 @@ class BeatLockImagingPID(BeatLockImaging):
             v_to_lightshift(v_signal, t_integration) -- so it is returned rather
             than left for the caller to re-derive.
         """
+        self._require_apd_stage_in()
         t_integration = self.lightshift_to_t_integration(frequency_lightshift)
         if t_integration < self.p.t_apd_imaging_check_min:
             # not an error: the measurement is still valid, it is just short
@@ -1458,7 +1513,8 @@ class BeatLockImagingPID(BeatLockImaging):
             # enters the jump, only the noise on the verification. That is what
             # makes one cached map cover the whole range of commanded shifts
             # even though each one is measured at its own window.
-            rate_target = frequency_lightshift / self.p.slope_imaging_lightshift_per_v_per_t
+            rate_target = frequency_lightshift / (self.p.slope_imaging_lightshift_per_v_per_t
+                                                  * self.lightshift_slope_factor)
             n_iter, frac_err = self.acquire_rate(rate_target, t_integration)
         else:
             v_target = self.lightshift_to_v_target(frequency_lightshift, t_integration)
