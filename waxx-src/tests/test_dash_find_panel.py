@@ -114,6 +114,7 @@ def win(qapp, ini):
         w.return_panel(w._by_id[pid])
     w._layout_ready = False
     w.hide()
+    _pump(qapp, rounds=5)      # let a closed finder finish deleting first
     w.deleteLater()
 
 
