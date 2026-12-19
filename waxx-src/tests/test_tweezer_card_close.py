@@ -251,6 +251,42 @@ def test_a_setup_error_closes_the_card_and_is_not_retried(no_exit_handlers):
     assert no_exit_handlers == []
 
 
+class OpenedCard(FakeCard):
+    """A card _open_card got a handle for, reporting ``n_channels``."""
+
+    def __init__(self, n_channels):
+        super().__init__()
+        self.n_channels = n_channels
+
+    def num_channels(self):
+        return self.n_channels
+
+    def get_i(self, register):
+        return 0x76631
+
+
+def test_a_card_that_reports_no_channels_is_closed_and_retried(monkeypatch, capsys,
+                                                               no_exit_handlers):
+    # The netbox at times gives a handle whose card reads 0 channels; the setup
+    # then failed with "(SPC_CHENABLE, 0) -> value not allowed" (2026-12).
+    monkeypatch.setattr(ac, "T_AWG_RETRY_INTERVAL", 0.01)
+    cards = [OpenedCard(0), OpenedCard(2)]
+    for card in cards:
+        card.open = lambda ip: None
+    to_open = iter(cards)
+    monkeypatch.setattr(ac.spcm, "Card", lambda ip: next(to_open))
+
+    tw = controller(None)
+    set_up = []
+    tw.connect(lambda: set_up.append(tw.card))
+
+    bad, good = cards
+    assert set_up == [good] and tw.card is good
+    assert [c[0] for c in bad.calls] == ["stop", "close"]    # dropped before the retry
+    assert bad._closed is True
+    assert "opened but reports 0 channels" in capsys.readouterr().out
+
+
 def test_old_names_still_import_from_the_tweezer_module():
     assert issubclass(TweezerController, ac.AwgConnection)
     for name in ("AwgConnectionError", "awg_error_text", "awg_driver_error_text",

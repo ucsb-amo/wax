@@ -5,16 +5,16 @@ One :class:`RFConsultant` per assigned consultant, made by
 frame.  In an experiment::
 
     rf = self.rf_consultant.rf_consultant_980
-    rf.sweep_to(self.p.frequency_eo_980)   # Hz; walks there 0.5 MHz at a time
+    rf.sweep_to(self.p.frequency_eo_980)   # Hz; walks there 0.3 MHz at a time
     rf.set_frequency(80.e6)                # Hz; jumps
     rf.set_amplitude(-10.)                 # dBm
     rf.on()
 
 ``sweep_to`` is the Siglent's (``ry_980.sweep_to`` / ``SDG6000X_CH.sweep``):
-same arguments and 0.5 MHz steps, ``T_SWEEP_STEP`` (50 ms) apart -- the Siglent
-waits 0.1 s -- starting from the frequency
-the device reports, so an ``xvar`` scan of the end frequency moves the laser
-in small steps between shots, never in one jump.
+same arguments; 0.3 MHz steps (``F_SWEEP_STEP``, and what ``ry_980.sweep_to``
+passes), one every ``T_SWEEP_STEP`` (30 ms) on a fixed cadence, starting from
+the frequency the device reports, so an ``xvar`` scan of the end frequency
+moves the laser in small steps between shots, never in one jump.
 
 Every kernel method waits for the timeline to reach the wall clock
 (``wait_until_mu(now_mu())``), makes the host RPC, then ``break_realtime``
@@ -58,8 +58,8 @@ dv = -0.1
 dv_dbm = -1000.
 
 T_RPC_DELAY = 20.e-3
-T_SWEEP_STEP = 0.05          # s between sweep steps
-F_SWEEP_STEP = 5.e5         # Hz per sweep step, as ry_980.sweep_to
+T_SWEEP_STEP = 0.03         # s from one sweep step to the next (a fixed cadence)
+F_SWEEP_STEP = 3.e5         # Hz per sweep step, as ry_980.sweep_to
 
 
 class RFConsultant:
@@ -217,12 +217,19 @@ class RFConsultant:
         self.frequency = f
         self._stale.discard('frequency')
         step = abs(frequency_step) if frequency_end >= f else -abs(frequency_step)
+        # Steps on a fixed cadence, t_step apart from write start to write start
+        # (as the TPI GUI's sweep): the write's own round trip is inside t_step,
+        # not added to it. A write slower than t_step is followed at once.
+        t_next = time.monotonic()
         while step != 0. and abs(frequency_end - f) > abs(step):
             f += step
             self.set_frequency_rpc(f)
             if 'frequency' in self._stale:
                 return      # a step failed (reported): stop following a dead link
-            time.sleep(t_step)
+            t_next += t_step
+            wait = t_next - time.monotonic()
+            if wait > 0.:
+                time.sleep(wait)
         self.set_frequency_rpc(frequency_end)
 
     def init_rpc(self):
