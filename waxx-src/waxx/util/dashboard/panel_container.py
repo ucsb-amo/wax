@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import traceback
 from typing import Callable, Optional
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QRectF, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QPainter, QPen
 from PyQt6.QtWidgets import QDockWidget, QFrame, QLabel, QVBoxLayout, QWidget
 
 from waxx.util.dashboard import theme
@@ -53,6 +55,59 @@ def _body_frame_css(active: bool) -> str:
         " border-bottom-right-radius: 3px;"
         " background: transparent; }"
     )
+
+
+class _FindOutline(QWidget):
+    """A bold accent outline drawn over a whole panel (header + body) after
+    Find / Bring to front.  Ignores the mouse; follows its host's size."""
+
+    WIDTH = 4
+
+    def __init__(self, host: QWidget):
+        super().__init__(host)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self.alpha = 0
+        self._host = None
+        self.attach(host)
+
+    def attach(self, host: QWidget) -> None:
+        if self._host is host:
+            return
+        if self._host is not None:
+            try:
+                self._host.removeEventFilter(self)
+            except RuntimeError:
+                pass
+        self._host = host
+        self.setParent(host)
+        host.installEventFilter(self)
+        self.setGeometry(host.rect())
+
+    def set_alpha(self, alpha: int) -> None:
+        alpha = max(0, min(255, int(alpha)))
+        if alpha != self.alpha:
+            self.alpha = alpha
+            self.update()
+
+    def eventFilter(self, obj, ev):  # noqa: N802 - Qt API
+        if obj is self._host and ev.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self.setGeometry(self._host.rect())
+            self.raise_()
+        return False
+
+    def paintEvent(self, _ev):  # noqa: N802 - Qt API
+        if self.alpha <= 0:
+            return
+        color = QColor(theme.ACCENT)
+        color.setAlpha(self.alpha)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(color, self.WIDTH))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        half = self.WIDTH / 2
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(half, half, -half, -half), 4, 4)
+        p.end()
 
 
 class _PanelDockBase(QDockWidget):
@@ -113,6 +168,12 @@ class _PanelDockBase(QDockWidget):
         self._header.close_clicked.connect(self.close)
         self._body_widget: Optional[QWidget] = None
         self._popped_out = False
+        # Bring-to-front outline: blinks, holds, then fades (see flash()).
+        self._outline: Optional[_FindOutline] = None
+        self._flash_started = 0.0
+        self._flash_timer = QTimer(self)
+        self._flash_timer.setInterval(self.FLASH_TICK_MS)
+        self._flash_timer.timeout.connect(self._flash_step)
 
     # ------------------------------------------------------------------
     # Lazy body construction
@@ -171,6 +232,15 @@ class _PanelDockBase(QDockWidget):
     # Focus accent
     # ------------------------------------------------------------------
 
+    #: Bring-to-front outline: a bold outline blinks this many times (on /
+    #: off this long each), stays, and fades out over the last FLASH_FADE_MS
+    #: of FLASH_TOTAL_MS.
+    FLASH_BLINKS = 3
+    FLASH_BLINK_MS = 220
+    FLASH_TOTAL_MS = 15000
+    FLASH_FADE_MS = 1500
+    FLASH_TICK_MS = 40
+
     def set_active(self, active: bool) -> None:
         active = bool(active)
         if active == self._active:
@@ -178,6 +248,61 @@ class _PanelDockBase(QDockWidget):
         self._active = active
         self._body_slot.setStyleSheet(_body_frame_css(active))
         self._header.set_active(active)
+
+    def flash(self) -> None:
+        """Draw a bold outline round the panel so the eye finds it (Find
+        panel, Bring to front): it blinks FLASH_BLINKS times, stays, and fades
+        out FLASH_TOTAL_MS after it started.  Again while showing restarts it."""
+        host = self._header.parentWidget() or self   # the dock, or a pop-out window's frame
+        if self._outline is None:
+            self._outline = _FindOutline(host)
+            # A pop-out window's frame takes it along when the window closes.
+            self._outline.destroyed.connect(self._on_outline_destroyed)
+        else:
+            self._outline.attach(host)
+        self._outline.setGeometry(host.rect())
+        self._outline.show()
+        self._outline.raise_()
+        self._flash_started = time.monotonic()
+        self._flash_step()
+        self._flash_timer.start()
+
+    def _on_outline_destroyed(self, *_a) -> None:
+        self._outline = None
+        self._flash_timer.stop()
+
+    def is_flashing(self) -> bool:
+        return self._flash_timer.isActive()
+
+    def outline_alpha(self) -> int:
+        """The outline's opacity now, 0..255 (0 when none is shown)."""
+        if self._outline is None or self._outline.isHidden():
+            return 0
+        return self._outline.alpha
+
+    def _flash_alpha(self, t_ms: float) -> Optional[int]:
+        """Outline opacity *t_ms* after the start; None once it is over."""
+        blink_end = 2 * self.FLASH_BLINKS * self.FLASH_BLINK_MS
+        if t_ms < blink_end:
+            return 255 if int(t_ms // self.FLASH_BLINK_MS) % 2 == 0 else 0
+        fade_start = self.FLASH_TOTAL_MS - self.FLASH_FADE_MS
+        if t_ms < fade_start:
+            return 255
+        if t_ms < self.FLASH_TOTAL_MS:
+            return int(255 * (self.FLASH_TOTAL_MS - t_ms) / max(1, self.FLASH_FADE_MS))
+        return None
+
+    def _flash_step(self) -> None:
+        if self._outline is None:
+            self._flash_timer.stop()
+            return
+        alpha = self._flash_alpha((time.monotonic() - self._flash_started) * 1000.0)
+        if alpha is None:
+            self._flash_timer.stop()
+            self._outline.set_alpha(0)
+            self._outline.hide()
+            return
+        self._outline.set_alpha(alpha)
 
     # ------------------------------------------------------------------
     # Pop-out support

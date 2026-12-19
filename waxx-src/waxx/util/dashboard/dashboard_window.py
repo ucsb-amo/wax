@@ -23,6 +23,11 @@ Features
 * Pop-out: any panel can move into an independent top-level window with
   its own taskbar button (:mod:`panel_window`); popped-out panels are
   remembered and restored on the next launch.
+* Find panel (Ctrl+F, Ctrl+Shift+F, toolbar Find): a search popup that
+  brings the chosen panel to the front (:mod:`panel_finder`).  "Bring to
+  front" submenus in the Panels menu and the right-click menu do the same:
+  show the panel if closed, raise its tab or its pop-out window, focus it
+  and blink a bold outline round it (fades after 15 s).
 * Panels menu (Ctrl+1..9 raises), Layout menu, live Servers menu, Tools
   menu + toolbar (Logs, Errors, layout dropdown), Log dock, persistent
   status-bar summary (running / crashed / idle counts, data dir, host, log).
@@ -52,7 +57,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterable, Optional
 
-from PyQt6.QtCore import QByteArray, QEvent, QPointF, QRectF, QSettings, Qt, QThread, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QByteArray, QEvent, QPoint, QPointF, QRectF, QSettings, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import (
     QAction,
     QBrush,
@@ -89,6 +94,7 @@ from waxx.util.dashboard.layout_picker import LayoutPicker
 from waxx.util.dashboard.layout_store import DEFAULT_NAME, LayoutSnapshot, LayoutStore
 from waxx.util.dashboard.logging_setup import active_log_dir, pop_boot_warnings
 from waxx.util.dashboard.panel_container import IMPORT_LOCK, ClientPanel, ServerPanel, _PanelDockBase
+from waxx.util.dashboard.panel_finder import PanelEntry, PanelFinder
 from waxx.util.dashboard.panel_window import PanelWindow
 from waxx.util.dashboard.server_supervisor import SupervisorState, shutdown_all
 
@@ -365,6 +371,7 @@ class DashboardMainWindow(QMainWindow):
         self._autostart_ids: list[str] = []
         self._log_panel = None
         self._panel_actions: dict[str, QAction] = {}
+        self._finder: Optional[PanelFinder] = None
 
         # Remote control (enable_remote_control): the control port, the remote
         # close under way (its CloseProgress), and the status snapshot the
@@ -1090,6 +1097,16 @@ class DashboardMainWindow(QMainWindow):
 
         # --- Panels -----------------------------------------------------
         panels_menu = mb.addMenu("&Panels")
+        self._find_act = QAction("Find panel…", self)
+        # Plain Ctrl+F is caught in keyPressEvent instead, so a panel with a
+        # search of its own (device control) keeps Ctrl+F while it has focus.
+        self._find_act.setShortcut(QKeySequence("Ctrl+Shift+F"))
+        self._find_act.setToolTip("Find a panel by name and bring it to the front (Ctrl+F)")
+        self._find_act.triggered.connect(self.open_panel_finder)
+        panels_menu.addAction(self._find_act)
+        self._bring_menu = panels_menu.addMenu("Bring to front")
+        self._bring_menu.aboutToShow.connect(lambda: self._fill_bring_to_front_menu(self._bring_menu))
+        panels_menu.addSeparator()
         for i, panel in enumerate(self._panels):
             act = QAction(f"{panel.icon + '  ' if panel.icon else ''}{panel.label}", self)
             act.setCheckable(True)
@@ -1135,6 +1152,13 @@ class DashboardMainWindow(QMainWindow):
         tb.setMovable(False)
         tb.setFloatable(False)
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        find_btn = QToolButton(tb)
+        find_btn.setDefaultAction(self._find_act)
+        find_btn.setText("\U0001F50D Find panel")
+        find_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        tb.addWidget(find_btn)
+        self._find_btn = find_btn
+        tb.addSeparator()
         tb.addAction(self._logs_act)
         tb.addAction(self._errors_act)
         tb.addSeparator()
@@ -1173,6 +1197,123 @@ class DashboardMainWindow(QMainWindow):
         else:
             panel.hide()
         self._note_user_layout_change()
+
+    # ------------------------------------------------------------------
+    # Find panel / bring to front
+    # ------------------------------------------------------------------
+
+    def _panel_state_note(self, panel: _PanelDockBase) -> str:
+        if panel.is_popped_out():
+            return "popped out"
+        if panel.isHidden():
+            return "closed"
+        return ""
+
+    def _panel_entries(self) -> list[PanelEntry]:
+        return [PanelEntry(p.panel_id, p.label, p.icon, self._panel_state_note(p))
+                for p in self._panels]
+
+    def bring_to_front(self, panel: _PanelDockBase) -> None:
+        """Put *panel* where the user can see it: re-open it if it was
+        closed, select its tab if it is stacked behind others, raise its
+        window if popped out; then focus it and flash its frame."""
+        if panel.is_popped_out():
+            win = self._popped.get(panel.panel_id)
+            if win is not None:
+                if win.isMinimized():
+                    win.showNormal()
+                win.show()
+                win.raise_()
+                win.activateWindow()
+            panel.flash()
+            return
+        was_hidden = panel.isHidden()
+        panel.show()
+        panel.raise_()             # selects its tab when tabified
+        self._ensure_realized(panel)
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        act = self._panel_actions.get(panel.panel_id)
+        if act is not None and not act.isChecked():
+            act.setChecked(True)
+        if was_hidden:
+            self._note_user_layout_change()
+        body = panel.body_widget()
+        if body is not None:
+            body.setFocus(Qt.FocusReason.OtherFocusReason)
+        else:
+            # Body still a placeholder (lazy): focus it once it is built.
+            def _focus_when_built(p, panel=panel):
+                try:
+                    panel.body_realized.disconnect(_focus_when_built)
+                except TypeError:
+                    pass
+                b = panel.body_widget()
+                if b is not None and not panel.isHidden():
+                    b.setFocus(Qt.FocusReason.OtherFocusReason)
+            panel.body_realized.connect(_focus_when_built)
+        panel.flash()
+
+    def bring_to_front_id(self, panel_id: str) -> None:
+        panel = self._by_id.get(panel_id)
+        if panel is not None:
+            self.bring_to_front(panel)
+
+    def _fill_bring_to_front_menu(self, menu: QMenu) -> None:
+        """One entry per panel: click to bring it to the front."""
+        menu.clear()
+        for panel in self._panels:
+            note = self._panel_state_note(panel)
+            text = f"{panel.icon + '  ' if panel.icon else ''}{panel.label}"
+            act = QAction(f"{text}    ({note})" if note else text, menu)
+            act.triggered.connect(lambda _c=False, p=panel: self.bring_to_front(p))
+            menu.addAction(act)
+
+    def open_panel_finder(self) -> PanelFinder:
+        """Pop up the Find-panel search box under the toolbar."""
+        if self._finder is not None:
+            try:
+                self._finder.close()
+            except RuntimeError:
+                pass
+        finder = PanelFinder(self._panel_entries(), self)
+        finder.chosen.connect(self.bring_to_front_id)
+        finder.destroyed.connect(lambda *_a: setattr(self, "_finder", None))
+        self._finder = finder
+        top = self.menuBar().height() + (self._toolbar.height() if self._toolbar.isVisible() else 0)
+        finder.popup_at(self.mapToGlobal(self.rect().topLeft()) + QPoint(self.width() // 2, top + 4))
+        return finder
+
+    def createPopupMenu(self) -> QMenu:  # noqa: N802 - Qt API
+        """The right-click menu over the docks, tab bars and toolbar:
+        Find / Bring to front, then the panels' show / hide ticks (the same
+        actions as the Panels menu, so a popped-out panel is handled too)."""
+        menu = QMenu(self)
+        menu.addAction(self._find_act)
+        bring = menu.addMenu("Bring to front")
+        self._fill_bring_to_front_menu(bring)
+        menu.addSeparator()
+        for panel in self._panels:
+            act = self._panel_actions.get(panel.panel_id)
+            if act is not None:
+                menu.addAction(act)
+        menu.addSeparator()
+        show_all = QAction("Show all panels", menu)
+        show_all.triggered.connect(self._show_all_panels)
+        menu.addAction(show_all)
+        return menu
+
+    def keyPressEvent(self, ev):  # noqa: N802 - Qt API
+        # Ctrl+F reaches here only when nothing focused claimed it (a panel's
+        # own search, e.g. device control's channel search, keeps it).
+        if (ev.key() == Qt.Key.Key_F
+                and ev.modifiers() == Qt.KeyboardModifier.ControlModifier):
+            self.open_panel_finder()
+            ev.accept()
+            return
+        super().keyPressEvent(ev)
 
     def _show_all_panels(self) -> None:
         for panel in self._panels:

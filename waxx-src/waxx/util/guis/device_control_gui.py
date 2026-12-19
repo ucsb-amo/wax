@@ -1967,9 +1967,10 @@ class DeviceStateGUI(QMainWindow):
         # Must be on the central widget (not self) so the shortcut fires when
         # DeviceStateGUI is embedded inside a dashboard panel (the QMainWindow
         # itself is hidden by embed_main_window; shortcuts on hidden widgets
-        # do not fire).
+        # do not fire).  Only while focus is inside this GUI: elsewhere in the
+        # dashboard Ctrl+F opens the dashboard's Find-panel box instead.
         _ctrlf = QShortcut(QKeySequence("Ctrl+F"), central_widget)
-        _ctrlf.setContext(Qt.ShortcutContext.WindowShortcut)
+        _ctrlf.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         _ctrlf.activated.connect(self._focus_active_search_bar)
 
         # Ctrl+Tab / Ctrl+Shift+Tab cycle between the DDS/DAC/TTL tabs.
