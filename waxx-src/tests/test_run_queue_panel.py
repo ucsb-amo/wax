@@ -339,9 +339,10 @@ def test_summary_alarm_hold_and_pause(panel):
     assert not panel.alarm.isHidden()
     assert "job 3" in panel.alarm.text() and "liveOD is not reachable" in panel.alarm.text()
     assert "11.7 min" in panel.alarm.text()
-    hold = panel.hold_label.text()
-    for word in ("jp@kong", "aligning", "owner person", "source request"):
-        assert word in hold
+    clock = rqp._clock(NOW - 60)
+    assert panel.hold_label.text() == f"Held by jp@kong since {clock}: aligning"
+    for word in ("jp@kong", "aligning", "owner person", "source request", "run loops wait"):
+        assert word in panel.hold_label.toolTip()
     assert panel.hold_button.text() == "Release hold"
     assert "PAUSED by jp@kong" in panel.pause_labels["agent"].text()
     assert panel.pause_buttons["agent"].text() == "Resume agent jobs"
@@ -357,6 +358,16 @@ def test_summary_alarm_hold_and_pause(panel):
     panel.set_state(_status(dict(INFO, current=cur)))
     assert panel.queue_state() == "launching"
     assert panel.pause_button.text() == "Pause"
+
+
+def test_hold_banner_is_one_short_line():
+    reset = {"active": True, "since": NOW, "by": "liveOD", "source": "live_od_reset",
+             "reason": "Reset in liveOD at 21:34:06", "lapses_at": NOW + 3600,
+             "expiry": {"mode": "policy"}}
+    start, end = rqp._clock(NOW), rqp._clock(NOW + 3600)
+    assert rqp._hold_banner(reset) == f"Held by liveOD reset since {start} · lapses {end}"
+    never = dict(reset, lapses_at=None, expiry={"mode": "never"})
+    assert rqp._hold_banner(never) == f"Held by liveOD reset since {start} · never lapses"
 
 
 def test_the_toolbar_says_how_many_wait_and_keeps_the_history_in_a_tooltip(panel):

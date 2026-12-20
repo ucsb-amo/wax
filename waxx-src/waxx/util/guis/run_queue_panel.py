@@ -182,6 +182,23 @@ _NO_FILE_GRAY = ("done", "aborted", "cancelled")
 
 # -- small helpers -------------------------------------------------------------------
 
+def _hold_banner(hold: dict) -> str:
+    """The banner's one line: "Held by liveOD reset since 21:34 · lapses 22:35",
+    "Held by jp@kong since 14:03: aligning".  The rest is in its tooltip."""
+    since = _clock(hold.get("since")) or "?"
+    if hold.get("source") == "live_od_reset":
+        text = f"Held by liveOD reset since {since}"
+    else:
+        text = f"Held by {hold.get('by') or '?'} since {since}"
+        if hold.get("reason"):
+            text += f": {hold['reason']}"
+    if (hold.get("expiry") or {}).get("mode") == "never":
+        text += " · never lapses"
+    elif hold.get("lapses_at") is not None:
+        text += f" · lapses {_clock(hold['lapses_at'])}"
+    return text
+
+
 def _clock(epoch, seconds: bool = False) -> str:
     """"14:03" (or "14:03:11"); a time on another day gets its date; "" for
     no time."""
@@ -1659,7 +1676,7 @@ class RunQueuePanel(QWidget):
 
         hold = self.hold
         if hold.get("active"):
-            details = [describe_hold(hold)]
+            full = describe_hold(hold)
             extra = []
             if hold.get("owner"):
                 extra.append(f"owner {hold['owner']}")
@@ -1667,14 +1684,17 @@ class RunQueuePanel(QWidget):
                 extra.append(f"source {hold['source']}")
             if hold.get("run_id"):
                 extra.append(f"run {hold['run_id']}")
+            tip = [full[0].upper() + full[1:]]
             if extra:
-                details.append("(" + ", ".join(extra) + ")")
-            text = "HELD: " + " ".join(details) + " -- agents' jobs and the run loops wait."
-            self.hold_label.setText(text[0].upper() + text[1:])
+                tip.append(", ".join(extra))
+            tip.append("Agents' jobs and the run loops wait.")
+            self.hold_label.setText(_hold_banner(hold))
+            self.hold_label.setToolTip("\n".join(tip))
             set_style_if_changed(self.hold_label, _banner_css(theme.HELD))
             self.hold_label.setVisible(self.reachable)
         else:
             self.hold_label.setText("No person hold: agents may use the machine when it is free.")
+            self.hold_label.setToolTip("")
             set_style_if_changed(self.hold_label, f"color: {theme.FG_MUTED}; font-size: 11px;")
             self.hold_label.hide()
 
