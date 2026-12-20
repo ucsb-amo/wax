@@ -2,6 +2,8 @@
 child processes running a stand-in driver (fake_connection_driver.py): no
 hardware.  Every test kills its agent in a finally, so none outlives it."""
 import os
+import subprocess
+import sys
 import threading
 import time
 
@@ -86,6 +88,33 @@ def test_when_the_server_goes_away_the_agent_closes_the_device_and_exits():
         assert "[test agent] fake: closed" in lines
     finally:
         agent.kill()
+
+
+def test_a_killed_server_still_gets_the_device_closed(tmp_path):
+    """The dashboard's taskkill breaks all three pipes at once, stderr too:
+    the agent's own "closing" print then raised and the close was skipped."""
+    marker = tmp_path / "closed"
+    server = (
+        "import sys, time\n"
+        "from waxx.util.device_state.connection_agent import AgentClient\n"
+        f"c = AgentClient({DRIVER!r}, {{'close_marker': {str(marker)!r}}}, name='t',"
+        " log=lambda s: None)\n"
+        "c.start(timeout=20.); c.call('open', timeout=5.)\n"
+        "print(c.pid, flush=True); time.sleep(60)\n")
+    proc = subprocess.Popen([sys.executable, "-c", server], env=_env(), text=True,
+                            stdout=subprocess.PIPE)
+    agent_pid = None
+    try:
+        agent_pid = int(proc.stdout.readline())
+        children = psutil.Process(proc.pid).children(recursive=True)
+        for p in [*children, psutil.Process(proc.pid)]:
+            p.kill()
+        assert _wait(lambda: not psutil.pid_exists(agent_pid), timeout=10.)
+        assert marker.exists()
+    finally:
+        proc.kill()
+        if agent_pid and psutil.pid_exists(agent_pid):
+            psutil.Process(agent_pid).kill()
 
 
 def test_kill_ends_a_call_in_flight_at_once():

@@ -128,6 +128,25 @@ def _disarm_stack_dump() -> None:
         pass
 
 
+class _LossyStream:
+    """A text stream whose writes never raise: what nobody reads is dropped."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text):
+        try:
+            return self._stream.write(text)
+        except (OSError, ValueError):
+            return len(text)
+
+    def flush(self):
+        try:
+            self._stream.flush()
+        except (OSError, ValueError):
+            pass
+
+
 def agent_main(spec: str, kwargs: dict) -> None:
     """The agent: build the driver, serve commands until "exit" or EOF, close
     the driver if it is still open, and leave without waiting for driver
@@ -186,6 +205,10 @@ def agent_main(spec: str, kwargs: dict) -> None:
         _disarm_stack_dump()
         send({"id": rid, "ok": True, "result": result, **_driver_state(driver)})
 
+    # A killed server takes its end of stderr with it as well, and a print to
+    # the broken pipe raises (here or in the driver): it must not skip the
+    # close below.
+    sys.stdout = sys.stderr = _LossyStream(sys.stderr)
     try:
         if _driver_state(driver)["open"]:
             print(f"agent: {why}; closing the device before exiting.")
