@@ -93,6 +93,7 @@ from waxx.util.dashboard import layout_solver, theme
 from waxx.util.dashboard.layout_picker import LayoutPicker
 from waxx.util.dashboard.layout_store import DEFAULT_NAME, LayoutSnapshot, LayoutStore
 from waxx.util.dashboard.logging_setup import active_log_dir, pop_boot_warnings
+from waxx.util.dashboard.network_load import NetworkLoadButton
 from waxx.util.dashboard.panel_container import IMPORT_LOCK, ClientPanel, ServerPanel, _PanelDockBase
 from waxx.util.dashboard.panel_finder import PanelEntry, PanelFinder
 from waxx.util.dashboard.panel_window import PanelWindow
@@ -1429,6 +1430,9 @@ class DashboardMainWindow(QMainWindow):
         self._counts_btn.clicked.connect(self._popup_servers_menu)
         sb.addPermanentWidget(self._counts_btn)
 
+        self._network_btn = NetworkLoadButton(self._host_ip, sb)
+        sb.addPermanentWidget(self._network_btn)
+
         self._datadir_lbl = _perm("", "Shared data directory reachability")
         self._host_lbl = _perm(f"{platform.node()}  {self._host_ip}", "This PC and its lab-subnet IP")
 
@@ -2186,6 +2190,7 @@ class DashboardMainWindow(QMainWindow):
                               f"{exc}); the dashboard stays open, some servers may be "
                               "stopped")
         if ev.isAccepted():
+            self._network_btn.stop()
             return
         # The window stays open (Cancel close, or the close failed): a new
         # close, remote or local, may start again.
