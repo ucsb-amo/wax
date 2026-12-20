@@ -59,6 +59,11 @@ RELEASE_TIMEOUT_S = 3.5
 #: before it kills the agent instead.
 RELEASE_WAIT_BUSY_S = 0.5
 
+#: ``timeout_hint`` for a device on the lab network.  On 2026-12-19 an AWG open
+#: took 27-42 s while kong's lab network link was full, against 1-5 s on good days.
+NETWORK_TIMEOUT_HINT = ("Timeouts can result from an overloaded network -- "
+                        "are there too many camera streams open?")
+
 _KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -77,6 +82,8 @@ class Connection:
       driver, ``open_timeout_s`` for its open (including any wait for a
       device someone else holds), ``close_timeout_s`` before a close is
       given up and the agent killed, ``call_timeout_s`` for other commands.
+    * ``timeout_hint``: what to check when the device does not answer in
+      time; added to that message (pill, log and refused commands).
     """
 
     key: str
@@ -90,6 +97,7 @@ class Connection:
     open_timeout_s: float = 30.0
     close_timeout_s: float = 3.0
     call_timeout_s: float = 5.0
+    timeout_hint: str = ""
 
     def validate(self) -> None:
         where = f"connection {self.key!r}"
@@ -117,6 +125,14 @@ def validate_connections(connections: Iterable[Connection]) -> tuple:
 def error_text(e: BaseException) -> str:
     text = str(e).strip()
     return text if text else type(e).__name__
+
+
+def _agent_error_text(conn: Connection, e: BaseException) -> str:
+    """``error_text``, with the connection's hint when the device timed out."""
+    from waxx.util.device_state.connection_agent import AgentTimeout  # noqa: PLC0415
+    if conn.timeout_hint and isinstance(e, AgentTimeout):
+        return f"{error_text(e)}. {conn.timeout_hint}"
+    return error_text(e)
 
 
 def describe_pending(pending) -> str:
@@ -301,12 +317,13 @@ class ConnectionService:
                 self._update_detail(item, agent)
                 raise RuntimeError(f"{item.conn.label} {cmd}: {e}") from None
             except AgentError as e:
+                text = _agent_error_text(item.conn, e)
                 self._drop_agent(item)
                 with self._cv:
-                    self._set(item, FAILED, f"its agent stopped during {cmd} ({e}); the "
+                    self._set(item, FAILED, f"its agent stopped during {cmd} ({text}); the "
                                             f"connection was dropped, not closed")
                 self._notify()
-                raise RuntimeError(f"{item.conn.label} {cmd}: {e}") from None
+                raise RuntimeError(f"{item.conn.label} {cmd}: {text}") from None
             self._update_detail(item, agent)
             return result
         finally:
@@ -369,8 +386,10 @@ class ConnectionService:
                                             lambda a, i=item: self._agent_exited(i, a))
                 item.agent = agent
             self._notify()
+            opening = False          # a slow start is this PC, not the device
             try:
                 agent.start(timeout=conn.start_timeout_s)
+                opening = True
                 with self._cv:
                     if self._hold(item):
                         self._set(item, CONNECTING, "opening")
@@ -380,7 +399,8 @@ class ConnectionService:
                 self._drop_agent(item)
                 with self._cv:
                     if self._hold(item):
-                        self._set(item, FAILED, error_text(e))
+                        self._set(item, FAILED, _agent_error_text(conn, e) if opening
+                                  else error_text(e))
                         self._log(f"{conn.label}: could not connect: {item.detail}")
                     else:
                         self._set(item, DISCONNECTED, self._why_not_held(item))
@@ -442,7 +462,8 @@ class ConnectionService:
                 closed = agent.call("close", timeout=min(item.conn.close_timeout_s,
                                                          timeout)) is not False
             except AgentError as e:
-                self._log(f"{item.conn.label}: close failed: {error_text(e)}")
+                self._log(f"{item.conn.label}: close failed: "
+                          f"{_agent_error_text(item.conn, e)}")
             if closed:
                 agent.exit(timeout=max(min(1.0, timeout - (time.monotonic() - t0)), 0.2))
                 self._log(f"{item.conn.label}: closed ({why}).")

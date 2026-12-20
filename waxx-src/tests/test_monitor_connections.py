@@ -21,7 +21,7 @@ from waxx.base import monitor as wmon
 from waxx.util.comms_server.comm_server import STATES
 from waxx.util.device_state import connections as conns
 from waxx.util.device_state.composite import Context
-from waxx.util.device_state.connection_agent import AgentCommandError, AgentDied
+from waxx.util.device_state.connection_agent import AgentCommandError, AgentDied, AgentTimeout
 from waxx.util.device_state.connections import Connection, ConnectionService
 from waxx.util.guis import monitor_server_gui as msg
 
@@ -264,6 +264,71 @@ def test_a_failed_open_waits_to_be_asked_again(svc):
     svc.card.fail_open = None
     svc.run_over("the monitor is running", reopen=True)
     assert _wait(lambda: svc.card.open)
+
+
+def _service(conn, agent_cls):
+    log = []
+    s = ConnectionService((conn,), log=log.append,
+                          agent_factory=lambda c, lg, on_exit: agent_cls(Card(), on_exit))
+    s.start()
+    return s, log
+
+
+def test_a_timeout_carries_the_hint_and_other_failures_do_not():
+    hinted = Connection(key="awg", label="Tweezer AWG", driver="fake:Driver",
+                        timeout_hint=conns.NETWORK_TIMEOUT_HINT)
+
+    class Slow(FakeAgent):
+        slow_cmd = "open"
+
+        def start(self, timeout):
+            if self.slow_cmd == "start":
+                raise AgentTimeout("its driver was not ready within 30 s")
+            super().start(timeout)
+
+        def call(self, cmd, timeout, **kw):
+            if cmd == self.slow_cmd:
+                raise AgentTimeout(f"{cmd} did not answer within 30 s")
+            return super().call(cmd, timeout, **kw)
+
+    class SlowWrite(Slow):
+        slow_cmd = "write_traps"
+
+    class SlowStart(Slow):
+        slow_cmd = "start"
+
+    class Refused(FakeAgent):
+        def call(self, cmd, timeout, **kw):
+            raise AgentCommandError("card is already in use")
+
+    def opened(agent_cls, conn=hinted):
+        s, log = _service(conn, agent_cls)
+        s.request("awg", "connect")
+        assert _wait(lambda: s.snapshot()["awg"]["state"] in ("connected", "failed"))
+        return s, log
+
+    services = []
+    try:
+        s, log = opened(Slow)
+        services.append(s)
+        assert s.snapshot()["awg"]["detail"] == (
+            "open did not answer within 30 s. Timeouts can result from an overloaded "
+            "network -- are there too many camera streams open?")
+        assert _wait(lambda: any("camera streams" in line for line in log))
+
+        s, _ = opened(SlowWrite)
+        services.append(s)
+        with pytest.raises(RuntimeError, match="too many camera streams"):
+            s.call("awg", "write_traps", {"rows": []})
+
+        for agent_cls, conn in ((SlowStart, hinted), (Refused, hinted), (Slow, AWG)):
+            s, _ = opened(agent_cls, conn)
+            services.append(s)
+            assert s.snapshot()["awg"]["state"] == "failed"
+            assert "camera streams" not in s.snapshot()["awg"]["detail"]
+    finally:
+        for s in services:
+            s.stop()
 
 
 def test_calls_go_to_the_open_device(svc):

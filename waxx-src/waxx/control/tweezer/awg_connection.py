@@ -17,12 +17,17 @@ import urllib.request
 
 import spcm
 
+from waxx.util.device_state.connections import NETWORK_TIMEOUT_HINT
+
 # Driver error texts that mean "the card is there, but the connection could not
 # be made right now" -- usually the previous run has not let go of it yet. The
 # AWG is a network device and accepts only one connection at a time.
 RETRYABLE_AWG_ERROR_TEXTS = ('in use','locked','network','timeout','not found','no connection')
 # The subset that means another connection has the card.
 AWG_IN_USE_ERROR_TEXTS = ('in use','locked')
+# The subset an overloaded network can cause ("network function timeout",
+# "network data transfer failed"): these get NETWORK_TIMEOUT_HINT.
+AWG_NETWORK_ERROR_TEXTS = ('timeout','network')
 
 # How long connect keeps trying while another connection has the card. A run
 # whose core connection has just been taken by a new run lets go of the card
@@ -80,6 +85,10 @@ def is_retryable_awg_error(e):
 def is_awg_in_use_error(e):
     text = awg_error_text(e).lower()
     return any(s in text for s in AWG_IN_USE_ERROR_TEXTS)
+
+def is_awg_network_error(e):
+    text = awg_error_text(e).lower()
+    return any(s in text for s in AWG_NETWORK_ERROR_TEXTS)
 
 def awg_holder(awg_ip, timeout=2.):
     """Returns the IP address the AWG netbox reports as holding the card
@@ -183,6 +192,8 @@ class AwgConnection():
 
                 if in_use:
                     reason += f" -- still in use after {t_wait_in_use:g} s.{self._in_use_advice}"
+                elif is_awg_network_error(e):
+                    reason += f". {NETWORK_TIMEOUT_HINT}"
 
                 # ARTIQ carries only the type and message of an exception back
                 # from the kernel, and SpcmException never passes its message
@@ -267,7 +278,7 @@ class AwgConnection():
                          " (spcm_vClose) did not return")
             print(f"{self._awg_label}: *** {state} within {timeout:g} s{when}. Not waiting any"
                   f" longer; the netbox frees the card when this process's connection"
-                  f" drops. ***")
+                  f" drops. {NETWORK_TIMEOUT_HINT} ***")
             return False
         if elapsed > T_AWG_CLOSE_SLOW:
             print(f"{self._awg_label}: closing the card took {elapsed:.1f} s{when}.")

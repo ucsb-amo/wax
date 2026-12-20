@@ -287,6 +287,29 @@ def test_a_card_that_reports_no_channels_is_closed_and_retried(monkeypatch, caps
     assert "opened but reports 0 channels" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("reason, hinted", [
+    ("open: network function timeout", True),
+    ("Call: (SPC_M2CMD, M2CMD_CARD_STOP) -> network data transfer failed", True),
+    ("card is already in use", False),
+    ("card mode not supported", False),
+])
+def test_a_network_failure_asks_about_camera_streams(monkeypatch, capsys, no_exit_handlers,
+                                                     reason, hinted):
+    monkeypatch.setattr(ac, "T_AWG_RETRY_INTERVAL", 0.01)
+    monkeypatch.setattr(ac, "awg_holder_text", lambda ip: "held by 192.0.2.7")
+
+    def opener():
+        raise ac.AwgConnectionError(reason)
+
+    tw = controller(None)
+    tw._open_card = opener
+    with pytest.raises(RuntimeError) as err:
+        tw.connect(lambda: None, t_wait_in_use=0.05)
+
+    assert ("too many camera streams open?" in str(err.value)) is hinted
+    assert ("too many camera streams open?" in capsys.readouterr().out) is hinted
+
+
 def test_old_names_still_import_from_the_tweezer_module():
     assert issubclass(TweezerController, ac.AwgConnection)
     for name in ("AwgConnectionError", "awg_error_text", "awg_driver_error_text",
