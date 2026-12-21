@@ -745,9 +745,16 @@ class RunScanner:
     def _read_summary_status(self, filepath):
         """(summary, status): (RunSummary, READ_OK), (None, READ_INCOMPLETE)
         for a run whose scanned params are not arrays yet, or (None,
-        READ_ERROR) when the file could not be opened or read."""
+        READ_ERROR) when the file could not be opened or read.
+
+        Opened with locking=False: a read-only open never needs the HDF5 file
+        lock, and holding it can block liveOD from opening the run it is
+        writing.  The price is that a file caught mid-write can fail to read;
+        that is READ_ERROR, which is never cached, so the next scan retries it
+        (and a cached summary is keyed by mtime/size, so a later write
+        invalidates it)."""
         try:
-            with h5py.File(filepath, "r") as f:
+            with h5py.File(filepath, "r", locking=False) as f:
                 xvarnames = _attr_to_str_list(f.attrs.get("xvarnames"))
 
                 # Single-pass: validate completion and collect dims+details together.
@@ -1001,7 +1008,7 @@ class XvarDetailLoader(QThread):
     def run(self):
         details = []
         try:
-            with h5py.File(self.filepath, "r") as f:
+            with h5py.File(self.filepath, "r", locking=False) as f:
                 if "params" not in f:
                     self.details_ready.emit(details)
                     return
@@ -1039,7 +1046,7 @@ class ParamSearchLoader(QThread):
     def run(self):
         records = {mode: [] for mode in PARAM_SEARCH_MODES}
         try:
-            with h5py.File(self.filepath, "r") as f:
+            with h5py.File(self.filepath, "r", locking=False) as f:
                 for mode in PARAM_SEARCH_MODES:
                     if self.isInterruptionRequested():
                         return

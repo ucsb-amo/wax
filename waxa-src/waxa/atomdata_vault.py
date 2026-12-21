@@ -850,7 +850,7 @@ class AtomdataVault(atomdata_base):
         import h5py
         try:
             fpath, _ = server_talk.get_data_file(int(run_id), lite=False)
-            with h5py.File(fpath, 'r') as f:
+            with h5py.File(fpath, 'r', locking=False) as f:
                 return ('roix' in f.attrs) and ('roiy' in f.attrs)
         except Exception:
             return False
