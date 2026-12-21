@@ -114,21 +114,91 @@ def _warm_file_cache(path, block_bytes=H5_WARM_BLOCK_BYTES):
             pass
 
 
+# Reads take no HDF5 file lock (locking=False, Jared 2026-12-13): a read-only
+# open never needs one, and a held lock can stop liveOD from opening the run it
+# is writing. The guard against reading a run that is still being written is
+# the file's own state (run_file_state) instead of the lock.
+#
+# A run file liveOD has not finalized (run_complete False, no run_finalized)
+# that changed within this many seconds is taken to be still in progress and
+# is not loaded. Older unfinalized files (a run from before the run_finalized
+# attr that lost frames, or one whose writer died) load with a warning.
+# Finished runs never wait on this: it only sorts files liveOD has not
+# finalized. 5 min is well above the gap between writes during a run (one
+# write per shot, shots every few seconds to about a minute).
+RUN_IN_PROGRESS_QUIET_S = 5 * 60
+# An open that fails (a file caught mid-write by another process, a share
+# hiccup) is retried this many times, this far apart, before the error stands.
+RUN_FILE_OPEN_RETRIES = 3
+RUN_FILE_OPEN_RETRY_WAIT_S = 2.0
+
+
+class RunFileInProgressError(RuntimeError):
+    """The run file is still being written; load it after the run ends."""
+
+
+def run_file_state(f, path, now=None, mtime=None):
+    """'finished', 'in_progress' or 'unfinalized' for an open run file.
+
+    finished    -- run_complete is True, run_finalized is True, or the file
+                   predates the run_complete attr (lite copies set it True);
+    in_progress -- not finalized and changed in the last RUN_IN_PROGRESS_QUIET_S;
+    unfinalized -- not finalized, but quiet for longer than that.
+    ``now`` / ``mtime`` stand in for the clock and the file's mtime (tests).
+    """
+    rc = f.attrs.get('run_complete', None)
+    if rc is None or bool(rc) or bool(f.attrs.get('run_finalized', False)):
+        return 'finished'
+    try:
+        mtime = os.path.getmtime(path) if mtime is None else mtime
+    except OSError:
+        return 'in_progress'
+    now = time.time() if now is None else now
+    return 'in_progress' if now - mtime < RUN_IN_PROGRESS_QUIET_S else 'unfinalized'
+
+
+def _open_h5_read(path, **kwargs):
+    """h5py.File(path, 'r', locking=False, **kwargs), retried on OSError."""
+    for attempt in range(RUN_FILE_OPEN_RETRIES + 1):
+        try:
+            return h5py.File(path, 'r', locking=False, **kwargs)
+        except OSError:
+            if attempt == RUN_FILE_OPEN_RETRIES:
+                raise
+            time.sleep(RUN_FILE_OPEN_RETRY_WAIT_S)
+
+
 def open_run_file(path, mode=None):
     """``(h5py.File open for reading, mode used)`` for the run file at
     ``path``, read the way ``choose_h5_read_mode`` picks. A 'core' open that
-    fails (no memory for the file) falls back to 'direct' with a warning."""
+    fails (no memory for the file) falls back to 'direct' with a warning.
+
+    No HDF5 file lock is taken. A run still being written raises
+    RunFileInProgressError instead of loading partial data; an unfinalized
+    file that has been quiet for RUN_IN_PROGRESS_QUIET_S loads with a warning."""
     mode = choose_h5_read_mode(path, mode)
+    f = None
     if mode == 'core':
         try:
-            return h5py.File(path, 'r', driver='core', backing_store=False), mode
+            f = h5py.File(path, 'r', driver='core', backing_store=False, locking=False)
         except (MemoryError, OSError) as e:
             warnings.warn(f"whole-file read of {path} failed ({e!r}); "
                           "reading it chunk by chunk instead")
             mode = 'direct'
     elif mode == 'warm':
         _warm_file_cache(path)
-    return h5py.File(path, 'r'), mode
+    if f is None:
+        f = _open_h5_read(path)
+    state = run_file_state(f, path)
+    if state == 'in_progress':
+        f.close()
+        raise RunFileInProgressError(
+            f"{path} is still being written (not finalized, changed in the last "
+            f"{RUN_IN_PROGRESS_QUIET_S // 60} min); load it after the run ends.")
+    if state == 'unfinalized':
+        warnings.warn(f"{path} was never finalized by liveOD (run_complete False, "
+                      "no run_finalized); its data may be incomplete.")
+    return f, mode
 
 class ScopeTraceArray():
     def __init__(self, scope_key, ch, t, v):
@@ -1173,7 +1243,7 @@ class atomdata_base():
             py = int(np.diff(crop_roi.roiy)[0])
 
         # ---- write the lite HDF5 file ----
-        with h5py.File(self._data_file_path, 'r') as f_src, \
+        with h5py.File(self._data_file_path, 'r', locking=False) as f_src, \
                 h5py.File(lite_path, 'w') as f_lite:
 
             # data group
@@ -3059,7 +3129,24 @@ class atomdata_base():
 
         t_stage = time.perf_counter()
         # One sequential read of the whole file when it fits (see open_run_file).
-        f, self._h5_read_mode = open_run_file(file)
+        try:
+            f, self._h5_read_mode = open_run_file(file)
+        except RunFileInProgressError:
+            if path != "":
+                raise  # an explicit file path is loaded as asked, or not at all
+            # Asked by run id (or relative index) for the run still being
+            # taken: load the newest finished run instead, and say so loudly.
+            # Only this error path does the extra lookup; a normal load is
+            # unchanged. (idx <= 0 already lands on the newest finished run.)
+            prev_rid = self.server_talk.get_completed_run_id_by_relative_index(
+                0, lite=False, use_fresh_scan=True, skip_check=True)
+            if prev_rid is None:
+                raise
+            print("\n" + "!" * 72 + f"\n!! {file} is still being taken; loading the newest "
+                  f"finished run instead: {prev_rid}\n" + "!" * 72 + "\n")
+            file, rid = self.server_talk.get_data_file(prev_rid, "", lite)
+            self._data_file_path = file
+            f, self._h5_read_mode = open_run_file(file)
         with f:
             timing['h5_open_s'] = time.perf_counter() - t_stage
 

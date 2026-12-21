@@ -202,7 +202,7 @@ def _file_auto_roi_job(run_id, file_path):
     rather than waiting behind one long read of the whole stack.
     """
     try:
-        with h5py.File(file_path, 'r') as f:
+        with h5py.File(file_path, 'r', locking=False) as f:
             shape = tuple(int(n) for n in f['data']['images'].shape)
             n_pwa = 1
             if 'params' in f and 'N_pwa_per_shot' in f['params']:
@@ -213,7 +213,7 @@ def _file_auto_roi_job(run_id, file_path):
         return None
 
     def loader():
-        with h5py.File(file_path, 'r') as f:
+        with h5py.File(file_path, 'r', locking=False) as f:
             dset = f['data']['images']
             out = np.empty(shape, dtype=dset.dtype)
             for i in range(shape[0]):
@@ -230,7 +230,7 @@ def read_saved_roi(file_path):
     The all -1 "no selection" sentinel counts as no ROI.
     """
     try:
-        with h5py.File(file_path, 'r') as f:
+        with h5py.File(file_path, 'r', locking=False) as f:
             roix = [int(v) for v in f.attrs['roix']]
             roiy = [int(v) for v in f.attrs['roiy']]
     except Exception:
@@ -558,7 +558,7 @@ class ROI():
         try:
             if lite:
                 fpath, _ = self.server_talk.get_data_file(self.run_id, lite=False)
-                with h5py.File(fpath, 'r') as f:
+                with h5py.File(fpath, 'r', locking=False) as f:
                     py, px = f['data']['images'].shape[-2:]
             else:
                 px, py = self.get_image_size()
@@ -611,7 +611,7 @@ class ROI():
             fpath = self._current_file_path
         else:
             fpath, _ = self.server_talk.get_data_file(self.run_id)
-        with h5py.File(fpath) as f:
+        with h5py.File(fpath, 'r', locking=False) as f:
             py, px = f['data']['images'].shape[-2:]
         return px, py
 
@@ -646,7 +646,7 @@ class ROI():
             else:
                 fpath, run_id = self.server_talk.get_data_file(run_id,lite=lite)
 
-            with h5py.File(fpath) as f:
+            with h5py.File(fpath, 'r', locking=False) as f:
                 roix = f.attrs['roix']
                 roiy = f.attrs['roiy']
             self.roix = roix
@@ -1957,7 +1957,7 @@ class roi_creator():
                 filepath, _ = server_talk.get_data_file(run_id)
             else:
                 filepath = file_path
-            self.h5_file = h5py.File(filepath, 'r')
+            self.h5_file = h5py.File(filepath, 'r', locking=False)
             self.images = self.h5_file['data']['images']
             self.N_img = self.images.shape[0] // 3
             try:

@@ -3861,7 +3861,7 @@ class DataBrowserWindow(QMainWindow):
             submenu.clear()
             try:
                 import h5py
-                with h5py.File(run.filepath, "r") as f:
+                with h5py.File(run.filepath, "r", locking=False) as f:
                     attr_keys = set(f.attrs.keys())
                     # expt/params/legacy keys first (in preferred order), then every
                     # remaining base-class module alphabetically.
