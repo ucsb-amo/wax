@@ -35,6 +35,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from waxx.util.dashboard.widgets import ElidedLabel
 from waxx.control.misc.pdxc import (
     MAX_PULSES,
     MIN_PULSES,
@@ -234,7 +235,7 @@ class PDXCClientWidget(QWidget):
         self._btn_out.clicked.connect(lambda: self._start_move(POSITION_OUT))
         root.addWidget(self._btn_out)
 
-        self._status_lbl = QLabel("")
+        self._status_lbl = ElidedLabel("")      # a long error must not widen the panel
         self._status_lbl.setFont(small_font)
         self._status_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._status_lbl.setFixedHeight(14)
@@ -266,6 +267,7 @@ class PDXCClientWidget(QWidget):
 
     def _set_status(self, text: str, color: str) -> None:
         self._status_lbl.setText(text)
+        self._status_lbl.setToolTip(text)
         css = f"color: {color};"
         if self._status_lbl.styleSheet() != css:
             self._status_lbl.setStyleSheet(css)

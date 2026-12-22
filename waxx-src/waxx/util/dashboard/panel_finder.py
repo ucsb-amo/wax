@@ -7,8 +7,10 @@ Enter (or a click) brings the chosen panel to the front, Esc closes.
 Matching (:func:`rank_panels`) is case-insensitive and forgiving: every word
 typed must match the panel's label or id, as a prefix, the start of a word,
 a substring, or failing those as letters in order ("tw awg" finds
-"Tweezer AWG", "rq" finds "Run Queue").  Better matches sort first; ties
-keep the Panels-menu order.
+"Tweezer AWG", "rq" finds "Run Queue").  A panel can also have search words
+("queue" finds "Monitor"): those match from the start of a word only, and
+sort below a match in the label.  Better matches sort first; ties keep the
+Panels-menu order.
 """
 
 from __future__ import annotations
@@ -39,6 +41,7 @@ class PanelEntry:
     label: str
     icon: Optional[str] = None
     note: str = ""          # "hidden", "popped out", ... shown dimmed after the label
+    words: str = ""         # extra search words, not shown
 
     def display(self) -> str:
         text = f"{self.icon}  {self.label}" if self.icon else self.label
@@ -74,16 +77,24 @@ def _term_score(term: str, text: str) -> int:
     return max(1, 20 - (span - len(term)))
 
 
+#: Score of a term that starts one of the panel's extra search words: below a
+#: match in the label or id, above scattered letters.
+_WORDS_SCORE = 30
+
+
 def match_score(query: str, entry: PanelEntry) -> int:
-    """Score *entry* against *query* (0 = no match).  Every word of the
-    query must match the label or the id; the scores of the words add up."""
+    """Score *entry* against *query* (0 = no match).  Every word of the query
+    must match the label, the id or a search word; the scores add up."""
     terms = [t for t in query.lower().split() if t]
     if not terms:
         return 1
     haystacks = (entry.label.lower(), entry.panel_id.lower())
+    words = entry.words.lower().split()
     total = 0
     for term in terms:
         best = max(_term_score(term, h) for h in haystacks)
+        if best < _WORDS_SCORE and any(w.startswith(term) for w in words):
+            best = _WORDS_SCORE
         if best == 0:
             return 0
         total += best

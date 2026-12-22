@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QSizePolicy,
     QSpinBox,
@@ -142,7 +143,7 @@ class _SupplyRow(QWidget):
         self.value_btn.clicked.connect(self._on_click)
         self.value_btn.setToolTip(
             f"{self._max_current} A supply at {self._ip}\n"
-            "Click: reconnect when disconnected, turn on when OFF, "
+            "Click: reconnect when disconnected, turn on when OFF (asks first), "
             "clear protection when faulted."
         )
         font = QFont()
@@ -207,6 +208,15 @@ class _SupplyRow(QWidget):
         if not self._connected:
             func = lambda: client.reconnect(ip)
         elif self._output_on is False:
+            reply = QMessageBox.question(
+                self, "Turn on the supply?",
+                f"Turn on the {self._max_current} A supply ({ip})?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            # Readings keep coming while it asks: act only if it is still off.
+            if reply != QMessageBox.StandardButton.Yes or not self._connected or self._output_on is not False:
+                return
             func = lambda: client.turn_on(ip)
         else:
             # Connected + on: assume the click is to clear protection.

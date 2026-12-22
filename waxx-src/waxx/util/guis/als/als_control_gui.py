@@ -138,13 +138,16 @@ class StatusDot(QPushButton):
             self._preferred_width = max(widths)
         return self._preferred_width
 
-    def set_status(self, is_on: bool):
-        """Set status: True for on (green), False for off (red)."""
-        self.is_on = is_on
+    def set_status(self, is_on):
+        """True: on, False: off, None: not known (grey "?")."""
+        self.is_on = None if is_on is None else bool(is_on)
         self._update_color()
 
     def _update_color(self):
-        if self.is_on:
+        if self.is_on is None:
+            color = QColor(108, 117, 125)
+            state_text = "?"
+        elif self.is_on:
             color = QColor(43, 163, 99)
             state_text = self.on_text
         else:
@@ -153,7 +156,8 @@ class StatusDot(QPushButton):
 
         self.setText(f"{self.label_text} {state_text}")
         hint = f" \u2014 {self.tooltip_text}" if self.tooltip_text else ""
-        set_tooltip(self, f"{self.label_text}: {state_text}{hint}")
+        shown = "unknown, no connection to the laser" if self.is_on is None else state_text
+        set_tooltip(self, f"{self.label_text}: {shown}{hint}")
         # Called on every 500 ms snapshot: restyle only on a state change.
         set_style(
             self,
@@ -714,6 +718,7 @@ class ALSControlGUI(QMainWindow):
         self.resize(hint)
         
         # Initialize worker threads
+        self._update_display()
         self._init_workers()
         
         # Timer for periodic status updates from the remote ALS server
@@ -1749,6 +1754,16 @@ class ALSControlGUI(QMainWindow):
     
     def _update_display(self):
         """Update display with current status"""
+        if self.status.connection_state != ConnectionState.CONNECTED:
+            # The laser may well be on: do not show OFF and 0 W.
+            for dot in (self.power_status_dot, self.interlock_status_dot, self.second_stage_status_dot):
+                dot.set_status(None)
+            if not self.power_edit_checkbox.isChecked():
+                self.power_setpoint_label.setText("unknown")
+            self.temp_label.setText("-- / -- °C")
+            self.current_label.setText("-- / -- A")
+            self.optical_power_label.setText("unknown")
+            return
         # Connection indicator already updated via signal
         
         # Power status dot

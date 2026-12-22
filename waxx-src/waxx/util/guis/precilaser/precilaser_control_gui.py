@@ -128,12 +128,16 @@ class StatusDot(QPushButton):
             self._preferred_width = max(widths)
         return self._preferred_width
 
-    def set_status(self, is_on: bool):
-        self.is_on = bool(is_on)
+    def set_status(self, is_on):
+        """True: on, False: off, None: not known (grey "?")."""
+        self.is_on = None if is_on is None else bool(is_on)
         self._update_color()
 
     def _update_color(self):
-        if self.is_on:
+        if self.is_on is None:
+            color = QColor("#6c757d")
+            state_text = "?"
+        elif self.is_on:
             color = self.on_color
             state_text = self.on_text
         else:
@@ -141,7 +145,8 @@ class StatusDot(QPushButton):
             state_text = self.off_text
         self.setText(f"{self.label_text} {state_text}")
         hint = f" \u2014 {self.tooltip_text}" if self.tooltip_text else ""
-        set_tooltip(self, f"{self.label_text}: {state_text}{hint}")
+        shown = "unknown, no connection to the laser" if self.is_on is None else state_text
+        set_tooltip(self, f"{self.label_text}: {shown}{hint}")
         # Called on every 500 ms snapshot: restyle only on a state change.
         set_style(
             self,
@@ -721,7 +726,9 @@ class PrecilaserControlGUI(QMainWindow):
         self.current_submit_hint.setVisible(is_editing)
         if is_editing:
             current_text = self.current_display_label.text().replace(" A", "").strip()
-            if current_text and current_text != "--":
+            if current_text == "unknown":
+                self.current_input.clear()
+            elif current_text and current_text != "--":
                 self.current_input.setText(current_text)
             self.current_input.selectAll()
             self.current_input.setFocus()
@@ -893,6 +900,19 @@ class PrecilaserControlGUI(QMainWindow):
         # Null the client so the next tick triggers full rediscovery.
         self.client = None
         self._set_server_conn_button_state("lost")
+        self._show_unknown()
+
+    def _show_unknown(self) -> None:
+        """No connection to the laser: it may be on, so show neither the last
+        values nor OFF.  The two clickable lights wait for a known state."""
+        for dot in self._status_dots:
+            dot.set_status(None)
+        self.laser_enable_dot.setEnabled(False)
+        self.stability_dot.setEnabled(False)
+        for label in (*self.pd_labels, *self.temp_labels, *self.current_labels):
+            label.setText("--")
+        if not self.current_edit_checkbox.isChecked():
+            self.current_display_label.setText("unknown")
 
     def _sync_logs(self, log_count: int) -> None:
         # Kept as a no-op for callers; log syncing now piggy-backs on
@@ -907,20 +927,15 @@ class PrecilaserControlGUI(QMainWindow):
             return f"{value:.{precision}f}"
         return str(value)
 
-    def _apply_snapshot(self, snapshot: dict[str, Any]) -> None:
-        status = snapshot.get("status", {})
-        sequence = snapshot.get("sequence", {})
-
-        connection_state = str(status.get("connection_state", "DISCONNECTED"))
-        self.connection_state_value.setText(connection_state)
-        self._update_connection_button(connection_state)
-
+    def _show_status(self, status: dict[str, Any]) -> None:
         self.pd_ok_dot.set_status(bool(status.get("pd_ok", False)))
         self.temp_ok_dot.set_status(bool(status.get("temperature_ok", False)))
         self._laser_enabled = bool(status.get("laser_enabled", False))
         self._stability_enabled = bool(status.get("power_stability_enabled", False))
         self.laser_enable_dot.set_status(self._laser_enabled)
         self.stability_dot.set_status(self._stability_enabled)
+        self.laser_enable_dot.setEnabled(True)
+        self.stability_dot.setEnabled(True)
         self._update_laser_button()
 
         pd_values = status.get("pd_values", [])
@@ -948,6 +963,19 @@ class PrecilaserControlGUI(QMainWindow):
             else:
                 total_current_a = float(status.get("working_current_a", 0.0))
             self.current_display_label.setText(f"{total_current_a:.2f} A")
+
+    def _apply_snapshot(self, snapshot: dict[str, Any]) -> None:
+        status = snapshot.get("status", {})
+        sequence = snapshot.get("sequence", {})
+
+        connection_state = str(status.get("connection_state", "DISCONNECTED"))
+        self.connection_state_value.setText(connection_state)
+        self._update_connection_button(connection_state)
+
+        if connection_state.upper() == "CONNECTED":
+            self._show_status(status)
+        else:
+            self._show_unknown()
 
         if "ramp_up_endpoint_a" in snapshot:
             try:

@@ -150,6 +150,7 @@ class LogPanel(QWidget):
         """Preset used by the toolbar's Errors action."""
         self._source.setCurrentIndex(0)
         self._level.setCurrentIndex(1)
+        self._search.clear()    # an old search would hide some of them
 
     def cleanup(self) -> None:
         if self._handler is not None:

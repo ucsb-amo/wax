@@ -101,6 +101,8 @@ DEFAULT_CHROME = (16, 40 + 31 + 22 + 32 + 24)
 STACK_STEP = 0.5
 #: Cost of an "always" stack rule whose panels are not all in one stack.
 STACK_SPLIT = 25.0
+#: Cost of each panel put in another area than the *stay* table names.
+MOVED_PANEL = 1.0
 #: Kicks in a row that find nothing better before the search stops.
 ILS_PATIENCE = 150
 
@@ -311,7 +313,7 @@ def _distribute(total: float, mins: Sequence[float], wants: Sequence[float], wei
 
 class _Problem:
     def __init__(self, panels: Sequence[PanelInfo], width: int, height: int, min_pad: int = 0,
-                 stacks: Sequence[StackRule] = ()):
+                 stacks: Sequence[StackRule] = (), stay: Optional[dict[str, str]] = None):
         self.panels = list(panels)
         self.W = int(width)
         self.H = int(height)
@@ -324,6 +326,7 @@ class _Problem:
         self.wt = [p.weight for p in self.panels]
         self.sw = [p.space_weight for p in self.panels]
         self.fam = [p.family for p in self.panels]
+        self.stay = [(stay or {}).get(p.id) for p in self.panels]
         self.allowed = [set(a for a in p.areas if a in AREAS) or set(AREAS) for p in self.panels]
         self.evals = 0
         self.max_evals = 30000
@@ -494,9 +497,11 @@ class _Problem:
         for rset, _pos, _cost, always in self.rules:
             if always and sum(1 for _a, members in state if not rset.isdisjoint(members)) > 1:
                 split += STACK_SPLIT
+        moved = MOVED_PANEL * sum(1 for area, members in state for i in members
+                                  if self.stay[i] is not None and self.stay[i] != area)
         overflow = (OVERFLOW_BASE + ow + oh) if (ow or oh) else 0.0
         return {"hidden": hidden, "shortfall": shortfall, "stacks": stacks, "grouped": grouped,
-                "split": split, "tidy": tidy, "overflow": overflow}
+                "split": split, "tidy": tidy, "moved": moved, "overflow": overflow}
 
     # --- moves ------------------------------------------------------------
 
@@ -649,6 +654,7 @@ def solve(
     seed: int = 0,
     min_pad: int = 0,
     stacks: Sequence[StackRule] = (),
+    stay: Optional[dict[str, str]] = None,
 ) -> LayoutSolution:
     """Arrange *panels* in a dock region *width* x *height* px.
 
@@ -660,11 +666,14 @@ def solve(
     minimum width and height, so a layout that "fits" is not packed to the
     last pixel of the minimums.  *stacks*: :class:`StackRule` s, in order of
     preference (a rule skips the panels it names that are not in *panels*).
+    *stay*: ``{panel id: area}`` where panels are now; each one moved to
+    another area costs :data:`MOVED_PANEL`, so the result keeps to it when
+    that is nearly as good.
     """
     if not panels:
         return LayoutSolution(width, height, [], 0.0, {}, (0, 0), {})
     t0 = time.monotonic()
-    prob = _Problem(panels, width, height, min_pad=min_pad, stacks=stacks)
+    prob = _Problem(panels, width, height, min_pad=min_pad, stacks=stacks, stay=stay)
     prob.max_evals = max(1, int(max_evals))
     prob.deadline = t0 + max(0.05, time_budget_s)
     rng = random.Random(seed)

@@ -382,3 +382,11 @@ def test_stack_rules_skip_panels_not_shown_and_reject_bad_tables():
         ls.StackRule(("a", "b"), "always"), ls.StackRule(("c", "d"), "cramped")]
     with pytest.raises(ValueError):
         ls.stacks_from_table([{"stack": ["a", "b"], "when": "sometimes"}])
+
+
+def test_stay_keeps_panels_in_their_area_when_that_fits():
+    panels = [ls.PanelInfo(p, min_size=(300, 200)) for p in "abc"]
+    stay = {"a": "right", "b": "left", "c": "bottom"}
+    sol = ls.solve(panels, 2400, 1200, max_evals=6000, stay=stay)
+    assert sol.fits and not sol.hidden()
+    assert {pid: s.area for s in sol.slots for pid in s.members} == stay

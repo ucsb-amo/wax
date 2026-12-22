@@ -55,7 +55,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from PyQt6.QtCore import QByteArray, QEvent, QPoint, QPointF, QRectF, QSettings, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import (
@@ -70,6 +70,7 @@ from PyQt6.QtGui import (
     QPainterPath,
     QPen,
     QPixmap,
+    QRegion,
 )
 from PyQt6.QtWidgets import (
     QApplication,
@@ -82,6 +83,7 @@ from PyQt6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPlainTextEdit,
+    QPushButton,
     QStatusBar,
     QToolBar,
     QToolButton,
@@ -289,6 +291,20 @@ class _DataDirProbe(QThread):
 # Main window
 # ---------------------------------------------------------------------------
 
+class _PanelAction(QAction):
+    """A panel's show / close entry whose shortcut is offered to *on_shortcut*
+    first; True from it means handled."""
+
+    def __init__(self, text: str, parent, on_shortcut: Callable[[], bool]):
+        super().__init__(text, parent)
+        self._on_shortcut = on_shortcut
+
+    def event(self, ev) -> bool:
+        if ev.type() == QEvent.Type.Shortcut and self._on_shortcut():
+            return True
+        return super().event(ev)
+
+
 class DashboardMainWindow(QMainWindow):
     """Shared main window for server + client dashboards.
 
@@ -417,6 +433,14 @@ class DashboardMainWindow(QMainWindow):
         self._auto_target: Optional[tuple[int, int]] = None
         self._auto_passes_left = 0
         self._auto_sized = False
+        # The arrangement was made at startup, unasked: no dialogs, and keep
+        # panels in their areas where that is nearly as good.
+        self._auto_on_open = False
+        # What the last layout change replaced (see _remember_for_undo).
+        self._undo: Optional[dict] = None
+        self._startup_note = ""     # shown once the startup panels are built
+        self._search_words: dict[str, str] = {}
+        self._server_confirm: Optional[Callable[[QWidget, str, str], bool]] = None
         # Docks shown / hidden / moved: re-decide the central widget's height
         # policy once the burst of signals is over.
         self._center_policy_timer = QTimer(self)
@@ -483,6 +507,15 @@ class DashboardMainWindow(QMainWindow):
     def register_links(self, links: Iterable) -> None:
         """Register ``ServerLink`` objects so they are stopped at close."""
         self._links.extend(links)
+
+    def set_search_words(self, words: dict[str, str]) -> None:
+        """``{panel_id: "words"}`` that find a panel in Find panel besides its title."""
+        self._search_words = dict(words or {})
+
+    def set_server_confirm(self, confirm: Callable[[QWidget, str, str], bool]) -> None:
+        """Asked before the Servers menu stops or restarts a live server:
+        ``confirm(parent, server_id, action) -> bool`` ("stop" or "restart")."""
+        self._server_confirm = confirm
 
     def set_autostart(self, ids: Iterable[str]) -> None:
         self._autostart_ids = list(ids)
@@ -857,15 +890,35 @@ class DashboardMainWindow(QMainWindow):
             slots.setdefault(key, (area, []))[1].append(pid)
         return list(slots.values())
 
+    def _current_slots(self, ids: set[str]) -> list[tuple[str, list[str]]]:
+        """The arrangement on screen as solver slots, raised panel first."""
+        names = {q: name for name, q in _AREA_MAP.items()}
+        slots, seen = [], set()
+        docks = sorted((self._by_id[pid] for pid in ids), key=lambda p: (p.y(), p.x()))
+        for p in docks:
+            if p.panel_id in seen:
+                continue
+            group = [p] + [q for q in self.tabifiedDockWidgets(p)
+                           if isinstance(q, _PanelDockBase) and q.panel_id in ids]
+            group.sort(key=lambda q: q.visibleRegion().isEmpty())
+            seen.update(q.panel_id for q in group)
+            slots.append((names.get(self.dockWidgetArea(p), "right"), [q.panel_id for q in group]))
+        return slots
+
     def _solve_layout(self, width: int, height: int) -> Optional[layout_solver.LayoutSolution]:
         panels = self._auto_panels()
         if not panels:
             self.statusBar().showMessage("Auto-arrange: no docked panel is shown", 4000)
             return None
+        ids = {p.id for p in panels}
+        initial, stay = self._declared_slots(ids), None
+        if self._auto_on_open:
+            initial = self._current_slots(ids)
+            stay = {pid: area for area, members in initial for pid in members}
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             return layout_solver.solve(
-                panels, width, height, initial=self._declared_slots({p.id for p in panels}),
+                panels, width, height, initial=initial, stay=stay,
                 max_evals=self.AUTO_ARRANGE_EVALS, time_budget_s=self.AUTO_ARRANGE_MAX_S,
                 min_pad=self.AUTO_ARRANGE_PAD, stacks=self._auto_stacks,
             )
@@ -875,6 +928,9 @@ class DashboardMainWindow(QMainWindow):
     def _auto_arrange(self, fill_screen: bool = False) -> None:
         """Layout -> Auto-arrange: re-dock the shown panels to suit the window
         (maximized first when *fill_screen*)."""
+        self._auto_on_open = False
+        self._remember_for_undo()
+        self._settings.remove(self._layout_key("fit_on_open_skip"))
         if fill_screen and not self.isMaximized():
             self.showMaximized()
             QTimer.singleShot(300, self._auto_arrange_now)   # let the maximize land first
@@ -903,7 +959,7 @@ class DashboardMainWindow(QMainWindow):
         self._auto_passes_left = max(0, passes - 1) if sol.fits else 0
         self._auto_summary = sol.summary()
         self._apply_solution(sol)
-        if not sol.fits:
+        if not sol.fits and not self._auto_on_open:
             QMessageBox.warning(
                 self, "Auto-arrange",
                 "The shown panels do not fit this window even with every stack used:\n\n"
@@ -926,6 +982,7 @@ class DashboardMainWindow(QMainWindow):
             self._auto_arrange_now(passes=self._auto_passes_left, target=(tw, th))
             return
         self._auto_target = None
+        on_open, self._auto_on_open = self._auto_on_open, False
         if over:
             _LOG.warning("auto-arrange: the layout needs %dx%d, more than the target %dx%d",
                          need.width(), need.height(), tw, th)
@@ -935,8 +992,129 @@ class DashboardMainWindow(QMainWindow):
             return
         self._applying_until = time.monotonic() + 1.0
         self._fit_window(tw, th)
+        if on_open:
+            self.statusBar().showMessage(
+                "Panels were rearranged to fit this screen.  Some may be behind tabs.", 30000)
+            return
         self.statusBar().showMessage(
             f"Auto-arranged — {self._auto_summary}.  Layout ▸ Save as new layout… keeps it.", 15000)
+
+    # --- fit on open ------------------------------------------------------
+
+    #: Part of the window off screen that is ignored (px): a maximized
+    #: window's borders, and the invisible borders Windows gives a window.
+    OFFSCREEN_SLACK = 16
+
+    def _screen_key(self) -> str:
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            return ""
+        size = screen.availableGeometry().size()
+        return f"{size.width()}x{size.height()}"
+
+    def _partly_off_screen(self) -> bool:
+        """Is some of the window on no screen?  (A window spread over two
+        monitors is not.)"""
+        slack = self.OFFSCREEN_SLACK
+        window = self.frameGeometry().adjusted(slack, slack, -slack, -slack)
+        on = [s for s in QApplication.screens() if s.geometry().intersects(window)]
+        hidden = QRegion(window)
+        for screen in on:
+            # Across two monitors a taskbar may cover part of it; that is the user's choice.
+            hidden = hidden.subtracted(QRegion(screen.geometry() if len(on) > 1 else screen.availableGeometry()))
+        return not hidden.isEmpty()
+
+    def _fit_on_open(self) -> None:
+        """Once, when the startup panels are built: if the window hangs off the
+        screen because its panels need more room than there is, rearrange them
+        to fit.  A layout that fits is left alone, and so is one the user put
+        back after a fit on a screen of this size."""
+        if self._closing_now or self.isMinimized() or not self.isVisible() or not self._partly_off_screen():
+            return
+        need = self.minimumSizeHint()
+        lw, lh = self._screen_client_limit()
+        if need.width() <= lw and need.height() <= lh:
+            self._pull_onto_screen(lw, lh)   # the panels fit; only the window is too big or misplaced
+            return
+        key = self._screen_key()
+        if self._settings.value(self._layout_key("fit_on_open_skip")) == key:
+            return
+        _LOG.info("the layout needs %dx%d, this screen has %dx%d: rearranging the panels",
+                  need.width(), need.height(), lw, lh)
+        self._remember_for_undo(fitted_for=key)
+        self.statusBar().showMessage("Fitting the panels to this screen…")
+        self._auto_on_open = True
+        self._applying_until = time.monotonic() + 2.0
+        if not self.isMaximized():
+            self.showMaximized()
+        QTimer.singleShot(300, self._auto_arrange_now)   # let the maximize land first
+
+    def _pull_onto_screen(self, width: int, height: int) -> None:
+        """Shrink the window to *width* x *height* if larger, and move it wholly onto its screen."""
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None or self.isMaximized():
+            return
+        self._applying_until = time.monotonic() + 1.0
+        self._fit_window(width, height)
+        avail, frame = screen.availableGeometry(), self.frameGeometry()
+        self.move(max(avail.left(), min(frame.left(), avail.right() + 1 - frame.width())),
+                  max(avail.top(), min(frame.top(), avail.bottom() + 1 - frame.height())))
+
+    # --- undo -------------------------------------------------------------
+
+    def _remember_for_undo(self, fitted_for: str = "") -> None:
+        """Keep the arrangement about to be replaced.  *fitted_for*: the screen
+        a fit on open is for; that one is also kept in the settings, so it can
+        still be put back after a restart."""
+        self._undo = {**self._capture_snapshot().to_json(), "active": self._layouts.active,
+                      "modified": self._layouts.modified, "fitted_for": fitted_for}
+        if fitted_for:
+            self._settings.setValue(self._layout_key("before_fit"), json.dumps(self._undo))
+            self._settings.sync()
+        self._put_back_btn.setVisible(bool(fitted_for))
+        self._put_back_act.setEnabled(True)
+
+    def _load_kept_undo(self) -> None:
+        """At startup: the arrangement an earlier fit on open replaced, if any."""
+        try:
+            kept = json.loads(self._settings.value(self._layout_key("before_fit")) or "null")
+        except Exception:
+            kept = None
+        if isinstance(kept, dict):
+            self._undo = kept
+            self._put_back_act.setEnabled(True)
+
+    def _put_layout_back(self) -> None:
+        """Undo the last layout change (auto-arrange, fit on open, another layout chosen)."""
+        undo, self._undo = self._undo, None
+        self._put_back_btn.hide()
+        self._put_back_act.setEnabled(False)
+        if not undo:
+            return
+        self._auto_target, self._auto_on_open = None, False
+        try:
+            ok = self._apply_named_snapshot(LayoutSnapshot.from_json(undo))
+        except Exception:
+            _LOG.exception("could not put the layout back")
+            ok = False
+        if not ok:
+            self.statusBar().showMessage("The previous layout could not be put back", 8000)
+            return
+        for panel in self._panels:
+            if not panel.visibleRegion().isEmpty():
+                self._ensure_realized(panel)
+        self._layouts.active = undo.get("active", "")
+        self._layouts.modified = bool(undo.get("modified"))
+        self._refresh_layout_picker()
+        message = "Panels put back as they were"
+        if undo.get("fitted_for"):
+            if undo["fitted_for"] == self._screen_key():
+                # Put back on the screen it was fitted for: do not fit it there again.
+                self._settings.setValue(self._layout_key("fit_on_open_skip"), undo["fitted_for"])
+                message += ".  They will open this way on this screen from now on"
+            self._settings.remove(self._layout_key("before_fit"))
+            self._settings.sync()
+        self.statusBar().showMessage(message, 10000)
 
     def _apply_solution(self, sol: layout_solver.LayoutSolution) -> None:
         """Put a solver layout on screen: re-dock the panels it names, then size the docks."""
@@ -1072,6 +1250,9 @@ class DashboardMainWindow(QMainWindow):
             # closed (its menu tick flips) changes the arrangement.
             if act.isChecked() != shown:
                 act.setChecked(shown)
+                if not shown and self._layout_ready and time.monotonic() >= self._applying_until:
+                    self.statusBar().showMessage(
+                        f"{panel.label} closed.  To open it again: Panels menu, or Find (Ctrl+F).", 8000)
                 self._note_user_layout_change()
         self._mark_layout_dirty()
 
@@ -1109,7 +1290,8 @@ class DashboardMainWindow(QMainWindow):
         self._bring_menu.aboutToShow.connect(lambda: self._fill_bring_to_front_menu(self._bring_menu))
         panels_menu.addSeparator()
         for i, panel in enumerate(self._panels):
-            act = QAction(f"{panel.icon + '  ' if panel.icon else ''}{panel.label}", self)
+            act = _PanelAction(f"{panel.icon + '  ' if panel.icon else ''}{panel.label}", self,
+                               lambda p=panel: self._panel_shortcut(p))
             act.setCheckable(True)
             act.setChecked(not panel.isHidden())
             if i < 9:
@@ -1130,6 +1312,10 @@ class DashboardMainWindow(QMainWindow):
         self._revert_act = QAction("Revert to saved layout", self)
         self._revert_act.setToolTip("Re-apply the selected layout, dropping changes made since")
         self._revert_act.triggered.connect(self._revert_layout)
+        self._put_back_act = QAction("Put panels back as before", self)
+        self._put_back_act.setToolTip("Undo the last auto-arrange, or the last change to another layout")
+        self._put_back_act.setEnabled(False)
+        self._put_back_act.triggered.connect(self._put_layout_back)
         self._rebuild_layout_menu()
 
         # --- Servers (rebuilt on open so it reflects live state) ---------
@@ -1177,6 +1363,14 @@ class DashboardMainWindow(QMainWindow):
         self.addToolBar(Qt.ToolBarArea.TopToolBarArea, tb)
         self._toolbar = tb
 
+    def _panel_shortcut(self, panel: _PanelDockBase) -> bool:
+        """Ctrl+1 .. Ctrl+9.  A panel behind another tab comes to the front;
+        otherwise (False) the key shows or closes it like its menu entry."""
+        if panel.is_popped_out() or panel.isHidden() or not panel.visibleRegion().isEmpty():
+            return False
+        self.bring_to_front(panel)
+        return True
+
     def _panel_action_triggered(self, panel: _PanelDockBase, checked: bool) -> None:
         if panel.is_popped_out():
             win = self._popped.get(panel.panel_id)
@@ -1211,7 +1405,8 @@ class DashboardMainWindow(QMainWindow):
         return ""
 
     def _panel_entries(self) -> list[PanelEntry]:
-        return [PanelEntry(p.panel_id, p.label, p.icon, self._panel_state_note(p))
+        return [PanelEntry(p.panel_id, p.label, p.icon, self._panel_state_note(p),
+                           self._search_words.get(p.panel_id, ""))
                 for p in self._panels]
 
     def bring_to_front(self, panel: _PanelDockBase) -> None:
@@ -1363,11 +1558,11 @@ class DashboardMainWindow(QMainWindow):
             sub.addAction(start)
             stop = QAction("Stop", self)
             stop.setEnabled(state_name in ("RUNNING", "STARTING"))
-            stop.triggered.connect(lambda _c=False, s=sup: s.stop())
+            stop.triggered.connect(lambda _c=False, s=sup, i=sid: self._server_menu_action(i, s, "stop"))
             sub.addAction(stop)
             restart = QAction("Restart", self)
             restart.setEnabled(state_name in ("RUNNING", "CRASHED", "IDLE"))
-            restart.triggered.connect(lambda _c=False, s=sup: s.restart())
+            restart.triggered.connect(lambda _c=False, s=sup, i=sid: self._server_menu_action(i, s, "restart"))
             sub.addAction(restart)
             if state_name == "FAILED":
                 reset = QAction("Reset failure and start", self)
@@ -1387,6 +1582,13 @@ class DashboardMainWindow(QMainWindow):
         stop_all = QAction("Stop all running servers", self)
         stop_all.triggered.connect(self._stop_all_servers)
         menu.addAction(stop_all)
+
+    def _server_menu_action(self, sid: str, sup, action: str) -> None:
+        """Stop or restart *sup* from the Servers menu; asks first if it would end a live process."""
+        live = getattr(getattr(sup, "state", None), "name", "?") in ("RUNNING", "STARTING")
+        if live and self._server_confirm is not None and not self._server_confirm(self, sid, action):
+            return
+        getattr(sup, action)()
 
     def _stop_all_servers(self) -> None:
         running = [s for s in self._supervisors.values() if getattr(s, "is_alive", lambda: False)()]
@@ -1422,6 +1624,13 @@ class DashboardMainWindow(QMainWindow):
             lbl.setToolTip(tip)
             sb.addPermanentWidget(lbl)
             return lbl
+
+        # Shown only after a fit on open rearranged the panels.
+        self._put_back_btn = QPushButton("Put panels back", sb)
+        self._put_back_btn.setToolTip("Undo the rearranging that was done to fit this screen")
+        self._put_back_btn.clicked.connect(self._put_layout_back)
+        self._put_back_btn.hide()
+        sb.addPermanentWidget(self._put_back_btn)
 
         self._counts_btn = QToolButton(sb)
         self._counts_btn.setAutoRaise(True)
@@ -1462,9 +1671,12 @@ class DashboardMainWindow(QMainWindow):
             self._counts_btn.setVisible(False)
             return
         tally: dict[str, int] = {}
-        for sup in self._supervisors.values():
+        bad_names: list[str] = []
+        for sid, sup in self._supervisors.items():
             name = getattr(getattr(sup, "state", None), "name", "?")
             tally[name] = tally.get(name, 0) + 1
+            if name in ("CRASHED", "FAILED"):
+                bad_names.append(self._supervisor_labels.get(sid, sid))
         running = tally.get("RUNNING", 0) + tally.get("EXTERNAL", 0)
         bad = tally.get("CRASHED", 0) + tally.get("FAILED", 0)
         busy = tally.get("STARTING", 0) + tally.get("STOPPING", 0)
@@ -1473,11 +1685,12 @@ class DashboardMainWindow(QMainWindow):
         if busy:
             parts.append(f"<span style='color:{theme.WARN}'>●</span> {busy} busy")
         if bad:
-            parts.append(f"<span style='color:{theme.ERR}'>●</span> {bad} crashed")
+            which = ", ".join(bad_names[:2]) + (f" and {bad - 2} more" if bad > 2 else "")
+            parts.append(f"<span style='color:{theme.ERR}'>●</span> {bad} crashed: {which}")
         parts.append(f"<span style='color:{theme.OFF}'>○</span> {idle} idle")
         # QToolButton has no rich text; use a QLabel-like plain rendering.
         plain = f"● {running} running" + (f"   ● {busy} busy" if busy else "") \
-            + (f"   ● {bad} crashed" if bad else "") + f"   ○ {idle} idle"
+            + (f"   ● {bad} crashed: {which}" if bad else "") + f"   ○ {idle} idle"
         color = theme.ERR if bad else (theme.WARN if busy else theme.FG)
         self._counts_btn.setText(plain)
         self._counts_btn.setStyleSheet(f"QToolButton {{ color: {color}; padding: 0 8px; border: 0; }}")
@@ -1551,6 +1764,29 @@ class DashboardMainWindow(QMainWindow):
         self._layouts.modified = False
         self.statusBar().showMessage(f"Saved layout was bad ({reason}) - using the default layout", 10000)
 
+    #: Name the working layout is kept under when restoring it crashed.
+    RECOVERED_LAYOUT = "Layout before crash"
+
+    def _keep_layout_that_crashed(self) -> str:
+        """Keep the working layout, about to be discarded, as a named layout.
+        Returns its name, "" if there was nothing to keep."""
+        def read(which):
+            value = self._settings.value(self._layout_key(which))
+            return bytes(value) if value is not None else b""
+        try:
+            state = read("state")
+            if not state:
+                return ""
+            popped = json.loads(self._settings.value(self._layout_key("popped")) or "[]")
+            geometry = {pid: read(f"popped_geometry/{pid}") for pid in popped}
+            self._layouts.put(self.RECOVERED_LAYOUT, LayoutSnapshot(
+                geometry=read("geometry"), state=state, popped=popped,
+                popped_geometry={pid: g for pid, g in geometry.items() if g}))
+            return self.RECOVERED_LAYOUT
+        except Exception:
+            _LOG.exception("could not keep the layout that crashed")
+            return ""
+
     def _guarded_restore(self, geo, state) -> bool:
         """restoreGeometry/restoreState behind a crash sentinel.
 
@@ -1581,7 +1817,12 @@ class DashboardMainWindow(QMainWindow):
 
     def _restore_layout(self) -> None:
         if self._settings.value(self._layout_key("restore_pending")) is not None:
+            kept = self._keep_layout_that_crashed()
             self._discard_saved_layout("previous launch crashed while restoring it")
+            if kept:
+                self._startup_note = (
+                    "The dashboard crashed while restoring your layout, so it opened with the default one.  "
+                    f"The old one is in the Layout menu as '{kept}'.")
             return
         geo = self._settings.value(self._layout_key("geometry"))
         state = self._settings.value(self._layout_key("state"))
@@ -1680,6 +1921,7 @@ class DashboardMainWindow(QMainWindow):
 
     def _select_layout(self, name: str) -> None:
         if name == DEFAULT_NAME:
+            self._remember_for_undo()
             self._reset_to_default_layout()
             return
         snap = self._layouts.get(name)
@@ -1687,6 +1929,7 @@ class DashboardMainWindow(QMainWindow):
             QMessageBox.warning(self, "Layout missing", f"There is no saved layout called '{name}'.")
             self._refresh_layout_picker()
             return
+        self._remember_for_undo()
         if not self._apply_named_snapshot(snap):
             QMessageBox.warning(
                 self, "Layout not applied",
@@ -1807,6 +2050,7 @@ class DashboardMainWindow(QMainWindow):
         menu.addAction(add)
         self._revert_act.setEnabled(bool(active) or self._last_loaded_layout is not None)
         menu.addAction(self._revert_act)
+        menu.addAction(self._put_back_act)
         auto = menu.addMenu("Auto-arrange")
         auto.setToolTipsVisible(True)
         fit = QAction("Fit this window", auto)
@@ -1903,6 +2147,7 @@ class DashboardMainWindow(QMainWindow):
             )
             if reply != QMessageBox.StandardButton.Yes:
                 return
+        self._remember_for_undo()
         if not self._apply_named_snapshot(snap):
             QMessageBox.warning(self, "Import failed", f"Qt rejected the dock state in {path.name}.")
             return
@@ -2028,8 +2273,13 @@ class DashboardMainWindow(QMainWindow):
         self._restore_popped_panels()
         self._layout_ready = True
         n = sum(1 for p in self._panels if p.is_realized())
-        self.statusBar().showMessage(f"Ready — {n} panel(s) loaded", 5000)
+        if self._startup_note:
+            self.statusBar().showMessage(self._startup_note, 30000)
+        else:
+            self.statusBar().showMessage(f"Ready — {n} panel(s) loaded", 5000)
         _LOG.info("startup realization complete: %d panel(s) built eagerly", n)
+        self._load_kept_undo()
+        QTimer.singleShot(300, self._fit_on_open)   # let the restored sizes land first
 
     # ------------------------------------------------------------------
     # Pop-out

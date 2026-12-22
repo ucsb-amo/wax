@@ -170,6 +170,19 @@ def load_auto_layout_stacks() -> list:
     return list(getattr(mod, "AUTO_LAYOUT_STACKS", ()) or ())
 
 
+def load_panel_search_words() -> dict[str, str]:
+    """Return the layout module's ``PANEL_SEARCH_WORDS`` (``{panel_id: "words
+    that find it"}``, see :mod:`panel_finder`); ``{}`` if none."""
+    if not _LAYOUT_MODULE:
+        return {}
+    try:
+        mod = importlib.import_module(_LAYOUT_MODULE)
+    except Exception as exc:
+        _LOG.debug("layout module %s not importable: %r", _LAYOUT_MODULE, exc)
+        return {}
+    return dict(getattr(mod, "PANEL_SEARCH_WORDS", {}) or {})
+
+
 __all__ = [
     "configure",
     "resolve_host_ip",
@@ -178,4 +191,5 @@ __all__ = [
     "load_layout_overrides",
     "load_auto_layout_hints",
     "load_auto_layout_stacks",
+    "load_panel_search_words",
 ]

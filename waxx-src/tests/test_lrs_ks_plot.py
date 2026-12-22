@@ -95,3 +95,35 @@ def test_value_button_restyled_only_on_change(qapp, window, monkeypatch):
     assert calls == []
     window._apply(_snapshot(3_000_010.0, seq=10, i170=999.0))   # alert: red
     assert len(calls) == 1 and "red" in calls[0]
+
+
+def test_turning_a_supply_on_asks_first(qapp, monkeypatch):
+    sent, asked = [], []
+
+    class _Client:
+        def __getattr__(self, name):
+            return lambda *a: sent.append((name, *a))
+
+    row = ks._SupplyRow(_Client(), "10.0.0.1", 170)
+    monkeypatch.setattr(ks.QThreadPool.globalInstance(), "start", lambda job: job.run())
+    snap = dict(_snapshot(1.0, 1)[0], output_on=False, current_a=0.0)
+    row.apply_snapshot(snap)
+    yes, no = ks.QMessageBox.StandardButton.Yes, ks.QMessageBox.StandardButton.No
+
+    def answer(reply, meanwhile=lambda: None):
+        def question(parent, title, text, buttons, default):
+            asked.append(text)
+            assert default == no
+            meanwhile()
+            return reply
+        monkeypatch.setattr(ks.QMessageBox, "question", question)
+        row._on_click()
+
+    answer(no)
+    assert sent == [] and "170 A" in asked[0]
+    answer(yes, lambda: row.apply_snapshot(dict(snap, connected=False)))
+    assert sent == []                                    # lost while it asked
+    row.apply_snapshot(snap)
+    answer(yes)
+    assert sent == [("turn_on", "10.0.0.1")]
+    row.deleteLater()

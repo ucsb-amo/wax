@@ -31,6 +31,7 @@ from PyQt6.QtWidgets import (
 )
 
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.widgets import ElidedLabel
 
 
 _LOG = logging.getLogger("waxx.dashboard.running_servers")
@@ -145,9 +146,10 @@ class _ServerRow:
         self._name = "UNKNOWN"
         self.led = QLabel("●", parent)
         self.led.setFixedWidth(14)
-        self.title = QLabel(label, parent)
+        # Cut when the panel is narrow, so that the buttons stay in view.
+        self.title = ElidedLabel(label, parent)
         self.title.setStyleSheet(f"QLabel {{ color: {theme.FG_STRONG}; }}")
-        self.title.setToolTip(server_id)
+        self.title.setToolTip(f"{label} ({server_id})")
         self.state = QLabel("idle", parent)
         self.state.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.state.setStyleSheet(

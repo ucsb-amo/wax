@@ -4,7 +4,7 @@ import os
 
 import pytest
 from PyQt6.QtCore import QObject, pyqtSignal
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLabel
 
 from waxx.util.dashboard.running_servers_panel import RunningServersPanel
 from waxx.util.dashboard.server_supervisor import SupervisorState as S
@@ -105,3 +105,20 @@ def test_a_row_without_a_supervisor_is_inert(qapp):
     r = panel._rows["x"]
     assert not r.toggle.isEnabled() and not r.restart.isEnabled()
     panel.deleteLater()
+
+
+def test_buttons_stay_in_view_when_narrow_and_the_name_is_cut(qapp):
+    name = "Magnetometer to Zabbix forwarding server"
+    panel = RunningServersPanel([("zm", name, FakeSupervisor())])
+    r = panel._rows["zm"]
+    try:
+        panel.resize(190, 120)
+        panel.show()
+        for _ in range(5):
+            qapp.processEvents()
+        for b in (r.toggle, r.restart):
+            assert b.visibleRegion().boundingRect().width() == b.width()
+        assert QLabel.text(r.title).endswith("…")
+        assert r.title.text() == name and name in r.title.toolTip()
+    finally:
+        panel.deleteLater()

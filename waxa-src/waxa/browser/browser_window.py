@@ -3420,7 +3420,7 @@ class DataBrowserWindow(QMainWindow):
         self._set_activity_busy(f"Creating lite datasets for {len(runs)} run(s)...")
         self._lite_worker.start()
 
-    def _pick_lite_roi(self, run_ids: list[int]):
+    def _pick_lite_roi(self, run_ids: list[int], error_title: str = "Lite Creation Error"):
         """Opens the ROI dialog on the oldest selected run, pre-drawn with its
         saved ROI when it has one. Returns (roix, roiy) or None if closed."""
         from waxa.roi import pick_roi, read_saved_roi
@@ -3450,8 +3450,8 @@ class DataBrowserWindow(QMainWindow):
                 parent=self,
             )
         except Exception as exc:
-            LOGGER.exception("ROI selection for lite creation failed")
-            QMessageBox.warning(self, "Lite Creation Error", f"Could not open the ROI selector for run {oldest}:\n{exc}")
+            LOGGER.exception("ROI selection failed")
+            QMessageBox.warning(self, error_title, f"Could not open the ROI selector for run {oldest}:\n{exc}")
             return None
         finally:
             if not cursor_restored:
@@ -3753,41 +3753,25 @@ class DataBrowserWindow(QMainWindow):
 # ---------------------------------------------------------------------------
 
     def _open_roi_select_for_run(self, run: RunSummary):
-        """Open ROI selector once and save ROI to the run's h5 file."""
-        self.status_label.setText(f"Opening ROI selector for run {run.run_id}…")
-        self._set_activity_busy("Selecting ROI…")
+        """Open the ROI dialog on a run and save the chosen ROI in its h5 file.
 
-        class _ROIWorker(QThread if False else __import__("PyQt6.QtCore", fromlist=["QThread"]).QThread):
-            done = pyqtSignal(str)
-            error = pyqtSignal(str)
+        The dialog must open on this (the GUI) thread. Closing it without a
+        selection saves nothing.
+        """
+        from waxa.roi import write_saved_roi
 
-            def __init__(self, run_id, filepath):
-                super().__init__()
-                self.run_id = run_id
-                self.filepath = filepath
-
-            def run(self):
-                try:
-                    from waxa.roi import ROI
-                    roi = ROI(run_id=self.run_id, use_saved_roi=False, printouts=False)
-                    roi.save_roi_h5(printouts=False)
-                    self.done.emit(f"ROI saved for run {self.run_id}")
-                except Exception as exc:
-                    self.error.emit(str(exc))
-
-        worker = _ROIWorker(run.run_id, run.filepath)
-        worker.done.connect(lambda msg: (self.status_label.setText(msg), self._set_activity_idle()))
-        worker.error.connect(lambda msg: (
-            self.status_label.setText("ROI select failed"),
-            QMessageBox.warning(self, "ROI Error", msg),
-            self._set_activity_idle(),
-        ))
-        # Keep reference alive
-        if not hasattr(self, "_roi_workers"):
-            self._roi_workers = []
-        self._roi_workers = [w for w in self._roi_workers if w.isRunning()]
-        self._roi_workers.append(worker)
-        worker.start()
+        roi = self._pick_lite_roi([run.run_id], error_title="ROI Error")
+        if roi is None:
+            self.status_label.setText(f"No ROI saved for run {run.run_id}")
+            return
+        try:
+            write_saved_roi(run.filepath, *roi)
+        except Exception as exc:
+            LOGGER.exception("could not save the ROI of run %s", run.run_id)
+            self.status_label.setText(f"No ROI saved for run {run.run_id}")
+            QMessageBox.warning(self, "ROI Error", f"Could not save the ROI of run {run.run_id}:\n{exc}")
+            return
+        self.status_label.setText(f"ROI saved for run {run.run_id}")
 
 # ---------------------------------------------------------------------------
 # Experiment file viewer (right-click submenu)

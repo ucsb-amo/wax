@@ -1,6 +1,6 @@
 """Reusable Qt widgets for the kexp dashboard framework.
 
-Three small widgets that several panels reuse:
+Small widgets that several panels reuse:
 
 * :class:`ComStatusButton` - red/yellow/green pill in panel headers for any
   server that owns a serial COM port; click toggles disconnect/reconnect.
@@ -9,6 +9,8 @@ Three small widgets that several panels reuse:
   shrink to fit available screen real estate.
 * :class:`ErrorBodyWidget` - red banner + traceback shown in place of a panel
   body when its ``body_factory`` raised (Threat 1 in plan).
+* :class:`ElidedLabel` - one line of text that is cut with "…" when there is
+  no room, instead of making the panel wider.
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from __future__ import annotations
 import logging
 from typing import Callable, Optional
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QIcon
 
 from waxx.util.dashboard import theme
@@ -51,6 +53,53 @@ _COM_PALETTE = {
     _COM_STATUS_ERROR: (theme.ERR, "white", "\u2717"),
     _COM_STATUS_HELD: (theme.HELD, "white", "\u23f8"),
 }
+
+
+class ElidedLabel(QLabel):
+    """A one-line label that asks for the width of its text but can be squeezed
+    to *min_width*; what does not fit ends in "…".  :meth:`text` is always the
+    whole text.  The caller puts the whole text in the tooltip."""
+
+    def __init__(self, text: str = "", parent: Optional[QWidget] = None, *, min_width: int = 40):
+        super().__init__(parent)
+        self._full = ""
+        self._min_width = int(min_width)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:  # noqa: N802 - Qt API
+        self._full = str(text)
+        self._elide()
+        self.updateGeometry()
+
+    def text(self) -> str:
+        return self._full
+
+    def _full_width(self) -> int:
+        return self.fontMetrics().horizontalAdvance(self._full) + 2 * self.margin() + 2
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        return QSize(self._full_width(), super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        return QSize(min(self._min_width, self._full_width()), super().minimumSizeHint().height())
+
+    def _elide(self) -> None:
+        shown = self.fontMetrics().elidedText(self._full, Qt.TextElideMode.ElideRight,
+                                              self.contentsRect().width() - 2 * self.margin())
+        if shown != super().text():
+            super().setText(shown)
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(ev)
+        self._elide()
+
+    def changeEvent(self, ev) -> None:  # noqa: N802 - Qt API
+        super().changeEvent(ev)
+        if ev.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self._elide()
+            self.updateGeometry()
 
 
 class ComStatusButton(QToolButton):

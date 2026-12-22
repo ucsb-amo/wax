@@ -456,3 +456,27 @@ def test_pill_click_retries_when_the_server_is_unreachable(pill_gui):
     assert pill_gui.sent_commands == []
     assert not pill_gui.connection_failed
     assert pill_gui.status_pill.text() == "Connecting…"
+
+
+def test_wheel_over_a_number_needs_a_click_first(loaded, monkeypatch):
+    from PyQt6.QtCore import QPoint, QPointF, Qt
+    from PyQt6.QtGui import QWheelEvent
+    from PyQt6.QtWidgets import QDoubleSpinBox
+    names = ("freq_spinbox", "amp_spinbox", "vpd_spinbox", "voltage_spinbox")
+    boxes = [getattr(w, n) for w in loaded.device_widgets.values() for n in names if hasattr(w, n)]
+    assert boxes
+
+    def wheel(box):
+        QApplication.sendEvent(box, QWheelEvent(
+            QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120), Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+
+    for box in boxes:
+        box.blockSignals(True)
+        box.setValue(box.minimum())
+        assert box.focusPolicy() == Qt.FocusPolicy.StrongFocus
+        wheel(box)
+        assert box.value() == box.minimum()
+    monkeypatch.setattr(QDoubleSpinBox, "hasFocus", lambda self: True)
+    wheel(boxes[0])
+    assert boxes[0].value() > boxes[0].minimum()

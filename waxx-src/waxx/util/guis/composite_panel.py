@@ -81,7 +81,7 @@ if TYPE_CHECKING:
 from waxx.util.device_state import composite as cmp
 from waxx.util.device_state import connections as conns
 from waxx.util.guis.card_layout import FlowLayout, MasonryLayout
-from waxx.util.guis.qt_upkeep import delete_later, set_style_if_changed
+from waxx.util.guis.qt_upkeep import delete_later, set_style_if_changed, wheel_needs_focus
 # liveOD's camera connect button colours (grey / purple / green / red), so a
 # connection reads the same here as a camera does there.
 from waxx.util.live_od.gui.camera_menu import STATES as _CAMERA_STATES
@@ -356,27 +356,6 @@ class _OpSender(QThread):
 
 # --- editors --------------------------------------------------------------------
 
-class _WheelGuard(QObject):
-    """Wheel events reach a spinbox/combo only while it has focus; otherwise
-    they go to the scroll area.  Scrolling the tab never edits a value."""
-
-    def eventFilter(self, obj, event):
-        if event.type() == QEvent.Type.Wheel and not obj.hasFocus():
-            event.ignore()
-            return True
-        return False
-
-
-_WHEEL_GUARD = None
-
-
-def _wheel_guard() -> _WheelGuard:
-    global _WHEEL_GUARD
-    if _WHEEL_GUARD is None:
-        _WHEEL_GUARD = _WheelGuard()
-    return _WHEEL_GUARD
-
-
 class _FieldEditor(QWidget):
     """Spinbox (or combo for a choice) for one :class:`~composite.Arg`, with a
     default button.  Orange fill while edited and not yet applied; follows the
@@ -434,8 +413,7 @@ class _FieldEditor(QWidget):
             self.spin.valueChanged.connect(self._on_user_edit)
             self.spin.lineEdit().returnPressed.connect(self.submitted.emit)
             self.input = self.spin
-        self.input.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.input.installEventFilter(_wheel_guard())
+        wheel_needs_focus(self.input)
         self.input.installEventFilter(self)
         if self.spin is not None:
             self.spin.lineEdit().installEventFilter(self)
@@ -737,8 +715,7 @@ class _TableEditor(QWidget):
                 spin.setSingleStep(col.step)
             spin.setKeyboardTracking(False)
             spin.setFrame(False)
-            spin.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-            spin.installEventFilter(_wheel_guard())
+            wheel_needs_focus(spin)
             value = values[c] if c < len(values) else (col.default_value(None) or 0.0)
             spin.setValue(col.to_display(float(value)))
             spin.valueChanged.connect(self._on_edit)

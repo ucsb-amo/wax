@@ -323,3 +323,12 @@ def test_a_panels_own_ctrl_f_wins_while_it_has_focus(qapp, win):
     QTest.keyClick(edit_b, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
     _pump(qapp, lambda: win._finder is not None, rounds=20)
     assert hits == [1] and win._finder is not None
+
+
+def test_search_words_find_a_panel_and_sort_below_a_title():
+    monitor = PanelEntry("monitor", "Monitor", words="queue run jobs")
+    other = PanelEntry("q", "Queue Viewer")
+    assert rank_panels("queue", [monitor, other]) == [other, monitor]
+    assert rank_panels("jobs", [monitor, other]) == [monitor]
+    assert rank_panels("monitor jobs", [monitor, other]) == [monitor]
+    assert match_score("obs", monitor) == 0          # only from the start of a search word

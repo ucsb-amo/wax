@@ -225,7 +225,7 @@ class PanelHeaderBar(QWidget):
         self._supervisor_state = state
         if self._start_btn is not None:
             self._start_btn.setEnabled(state in (SupervisorState.IDLE, SupervisorState.CRASHED,
-                                                 SupervisorState.EXTERNAL))
+                                                 SupervisorState.FAILED, SupervisorState.EXTERNAL))
         if self._stop_btn is not None:
             self._stop_btn.setEnabled(state in (SupervisorState.RUNNING, SupervisorState.STARTING))
         if self._restart_btn is not None:

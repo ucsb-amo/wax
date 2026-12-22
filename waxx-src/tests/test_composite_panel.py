@@ -716,11 +716,12 @@ def test_escape_reverts_to_the_hardware_value(panel2):
 def test_wheel_is_ignored_without_focus(panel2):
     from PyQt6.QtCore import QPoint, QPointF
     from PyQt6.QtGui import QWheelEvent
+    from waxx.util.guis.qt_upkeep import wheel_guard
     editor = panel2.cards[0].editors["v"]
     event = QWheelEvent(QPointF(5, 5), QPointF(5, 5), QPoint(0, 0), QPoint(0, 120),
                         cp.Qt.MouseButton.NoButton, cp.Qt.KeyboardModifier.NoModifier,
                         cp.Qt.ScrollPhase.NoScrollPhase, False)
-    assert cp._wheel_guard().eventFilter(editor.spin, event) is True
+    assert wheel_guard().eventFilter(editor.spin, event) is True
     assert editor.value() == pytest.approx(2.0)
     assert editor.default_button.focusPolicy() == cp.Qt.FocusPolicy.NoFocus
 

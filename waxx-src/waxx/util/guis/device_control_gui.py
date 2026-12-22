@@ -23,7 +23,7 @@ from waxx.util.dashboard import theme
 from waxx.util.device_state.op_journal import describe_entry
 from waxx.util.guis.device_summary import (
     MakeSafeDialog, MonitorNotice, SummaryStrip, live_control_text, reset_title, run_in_use)
-from waxx.util.guis.qt_upkeep import delete_later, set_style_if_changed
+from waxx.util.guis.qt_upkeep import delete_later, set_style_if_changed, wheel_needs_focus
 from waxx.util.guis.slm_actions import (  # noqa: F401 (re-exported)
     SLM_LOG_MAX_LINES, SLM_LOG_POLL_MS, SlmActions, SlmLogWindow,
 )
@@ -387,6 +387,7 @@ class DDSWidget(DeviceWidget):
         self.freq_spinbox.lineEdit().returnPressed.connect(self.on_update_clicked)
         self.freq_spinbox.valueChanged.connect(self.on_freq_spinbox_value_changed)
         self._install_context_menu(self.freq_spinbox, self._show_freq_unit_menu)
+        wheel_needs_focus(self.freq_spinbox)
         freq_layout.addWidget(self.freq_spinbox)
         if self._can_detune():
             self.freq_unit_combo = self._unit_combo(["MHz", "Γ"])
@@ -411,6 +412,7 @@ class DDSWidget(DeviceWidget):
         self.amp_spinbox.lineEdit().returnPressed.connect(self.on_update_clicked)
         self.amp_spinbox.valueChanged.connect(self.on_amp_spinbox_value_changed)
         self._install_context_menu(self.amp_spinbox, self._show_amp_unit_menu)
+        wheel_needs_focus(self.amp_spinbox)
 
         self.vpd_spinbox = QDoubleSpinBox()
         self.vpd_spinbox.setRange(0, 10)
@@ -420,6 +422,7 @@ class DDSWidget(DeviceWidget):
         self.vpd_spinbox.lineEdit().returnPressed.connect(self.on_update_clicked)
         self.vpd_spinbox.valueChanged.connect(self.on_vpd_spinbox_value_changed)
         self._install_context_menu(self.vpd_spinbox, self._show_amp_unit_menu)
+        wheel_needs_focus(self.vpd_spinbox)
 
         self.power_control_widget = QHBoxLayout()
         self.power_control_widget.addWidget(self.amp_spinbox)
@@ -849,6 +852,7 @@ class DACWidget(DeviceWidget):
         self.voltage_spinbox.setValue(self.device_config["voltage"])
         self.voltage_spinbox.lineEdit().returnPressed.connect(self.on_update_clicked)
         self.voltage_spinbox.valueChanged.connect(self.on_value_changed)
+        wheel_needs_focus(self.voltage_spinbox)
         voltage_layout.addWidget(self.voltage_spinbox)
 
         self.default_button = QPushButton("default")

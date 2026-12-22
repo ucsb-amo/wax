@@ -145,3 +145,55 @@ def test_seed_log_view_is_bounded_and_pills_not_restyled(qapp, monkeypatch):
         gui.close()
         gui.deleteLater()
         qapp.processEvents()
+
+
+def test_amp_shows_unknown_not_off_when_the_link_is_lost(qapp, amp_gui):
+    gui = amp_gui
+    dots = (gui.power_status_dot, gui.interlock_status_dot, gui.second_stage_status_dot)
+    assert _spin(qapp, lambda: gui.status.connection_state == als_mod.ConnectionState.CONNECTED)
+    gui.status_timer.stop()
+    snap = _FakeAmpClient().get_snapshot()
+    snap["status"].update(power_enabled=True, interlock_enabled=True, second_stage_enabled=True,
+                          power_setpoint_percent=40.0, pmon_w=3.0)
+    gui._apply_remote_snapshot(snap)
+    assert [d.is_on for d in dots] == [True] * 3 and gui.optical_power_label.text() == "3.00 W"
+
+    gui._handle_remote_error(RuntimeError("gone"))
+    assert [d.is_on for d in dots] == [None] * 3
+    assert not any("OFF" in d.text() for d in dots)
+    assert gui.optical_power_label.text() == gui.power_setpoint_label.text() == "unknown"
+
+    gui._apply_remote_snapshot(snap)
+    assert [d.is_on for d in dots] == [True] * 3 and gui.optical_power_label.text() == "3.00 W"
+    snap["status"].update(connection_state="DISCONNECTED", connected=False, power_enabled=False)
+    gui._apply_remote_snapshot(snap)                      # server up, laser's own cable gone
+    assert [d.is_on for d in dots] == [None] * 3
+
+
+def test_seed_shows_unknown_when_the_link_is_lost(qapp, monkeypatch):
+    monkeypatch.setattr(pre_mod, "PrecilaserGuiClient", _FakeSeedClient)
+    gui = pre_mod.PrecilaserControlGUI()
+    try:
+        gui.status_timer.stop()
+        assert _spin(qapp, lambda: not gui._remote_poll_in_flight and not gui._remote_connect_in_flight)
+        snap = _FakeSeedClient().get_snapshot()
+        snap["status"].update(laser_enabled=True, power_stability_enabled=True, stage_currents_a=[1.0, 2.0])
+        gui._apply_snapshot(snap)
+        assert [d.is_on for d in gui._status_dots] == [True] * 4
+        assert gui.current_display_label.text() == "3.00 A" and gui.laser_enable_dot.isEnabled()
+
+        for lose in (lambda: gui._on_remote_state_failed("gone"),
+                     lambda: gui._apply_snapshot({"status": {"connection_state": "DISCONNECTED"}})):
+            lose()
+            assert [d.is_on for d in gui._status_dots] == [None] * 4
+            assert gui.current_display_label.text() == "unknown"
+            assert not gui.laser_enable_dot.isEnabled() and not gui.stability_dot.isEnabled()
+            gui._apply_snapshot(snap)
+            assert [d.is_on for d in gui._status_dots] == [True] * 4
+            assert gui.current_display_label.text() == "3.00 A" and gui.laser_enable_dot.isEnabled()
+    finally:
+        gui.status_timer.stop()
+        _spin(qapp, lambda: not gui._remote_poll_in_flight and not gui._remote_connect_in_flight, 3.0)
+        gui.close()
+        gui.deleteLater()
+        qapp.processEvents()

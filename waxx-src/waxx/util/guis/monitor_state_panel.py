@@ -82,6 +82,7 @@ from PyQt6.QtWidgets import (
 )
 
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.widgets import ElidedLabel
 from waxx.util.device_state.op_journal import describe_entry
 from waxx.util.device_state.run_queue_client import default_by
 from waxx.util.guis.device_summary import live_control_text, run_in_use
@@ -298,7 +299,7 @@ class MonitorStatePanel(QWidget):
         row.addWidget(self.toggle)
         self.dot = QLabel("●")
         row.addWidget(self.dot)
-        self.headline = QLabel("")
+        self.headline = ElidedLabel("", min_width=110)   # a long run name must not widen the panel
         self.headline.setStyleSheet(f"color: {theme.FG_STRONG}; font-size: 12px;"
                                     " font-weight: 600;")
         self.headline.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -570,7 +571,7 @@ class MonitorStatePanel(QWidget):
         else:
             self.monitor_line.setText(monitor_text(s))
             self.expt_line.setText(f"monitor experiment: {s.get('expt_path') or '?'}")
-        tip = ["Live control is the monitor experiment."]
+        tip = [text, "Live control is the monitor experiment."]
         if self.reachable and monitor_text(s):
             tip.append(monitor_text(s))
         self.headline.setToolTip("\n".join(tip))

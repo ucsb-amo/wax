@@ -240,6 +240,13 @@ def read_saved_roi(file_path):
     return roix, roiy
 
 
+def write_saved_roi(file_path, roix, roiy):
+    """Saves an ROI in a run's h5 attrs, where `read_saved_roi` finds it."""
+    with h5py.File(file_path, 'r+') as f:
+        f.attrs['roix'] = roix
+        f.attrs['roiy'] = roiy
+
+
 def explicit_roi(roi_id):
     """Returns ([x0, x1], [y0, y1]) if `roi_id` gives the ROI in pixels, else None.
 
@@ -577,9 +584,7 @@ class ROI():
             fpath = self._current_file_path
         else:
             fpath, _ = self.server_talk.get_data_file(self.run_id, lite=lite)
-        with h5py.File(fpath,'r+') as f:
-            f.attrs['roix'] = self.roix
-            f.attrs['roiy'] = self.roiy
+        write_saved_roi(fpath, self.roix, self.roiy)
         if printouts: print(f"ROI saved to h5 file at {fpath}")
 
     def save_roi_excel(self,key=""):
