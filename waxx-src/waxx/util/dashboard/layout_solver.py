@@ -248,16 +248,19 @@ class LayoutSolution:
             if 0 <= r < rows and 0 <= c < cols:
                 grid[r][c] = ch
 
+        def at(r, c):      # a layout that does not fit reaches past the grid
+            return grid[r][c] if 0 <= r < rows and 0 <= c < cols else " "
+
         for s in self.slots:
             c0, c1 = int(round(s.x * sx)), int(round((s.x + s.w) * sx))
             r0, r1 = int(round(s.y * sy)), int(round((s.y + s.h) * sy))
             c1, r1 = max(c1, c0 + 2), max(r1, r0 + 2)
             for c in range(c0, c1 + 1):
                 for r in (r0, r1):
-                    put(r, c, "+" if grid[r][c] in "+|" or c in (c0, c1) else "-")
+                    put(r, c, "+" if at(r, c) in "+|" or c in (c0, c1) else "-")
             for r in range(r0 + 1, r1):
                 for c in (c0, c1):
-                    put(r, c, "+" if grid[r][c] in "+-" else "|")
+                    put(r, c, "+" if at(r, c) in "+-" else "|")
             inner = max(0, c1 - c0 - 2)
             text = [self._label(s.raised)]
             if s.stacked:

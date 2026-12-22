@@ -146,6 +146,12 @@ def test_ascii_and_report_render():
     assert "cost" in sol.report()
 
 
+def test_ascii_renders_a_layout_that_does_not_fit():
+    sol = solve(_lab_panels(), 400, 300, max_evals=500)
+    assert not sol.fits
+    assert sol.render_ascii(100)
+
+
 def test_panels_from_hints_defaults():
     ps = ls.panels_from_hints(["a", "b"], {"a": {"tier": "primary", "min": (500, 400), "pref": (600, 500)}})
     assert ps[0].tier == "primary" and ps[0].min_size == (500, 400) and ps[0].pref == (600, 500)
