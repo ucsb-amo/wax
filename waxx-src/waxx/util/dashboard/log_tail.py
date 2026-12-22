@@ -21,6 +21,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction, QTextCharFormat, QColor, QTextCursor
 
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import set_help
 from PyQt6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -59,6 +60,12 @@ class LogTailView(QWidget):
         self._copy_btn = QPushButton("Copy")
         self._clear_btn = QPushButton("Clear")
         self._save_btn = QPushButton("Save\u2026")
+        for part in (self._copy_btn, self._clear_btn, self._save_btn):
+            set_help(part,
+                "\"Copy\" copies the messages you see, \"Save…\" puts them in a file, and "
+                "\"Clear\" empties the view. Nothing is lost: the full record is kept in the "
+                "log folder.",
+                title="Copy, Clear, Save…")
         self._copy_btn.clicked.connect(self._copy_all)
         self._clear_btn.clicked.connect(self._editor.clear)
         self._save_btn.clicked.connect(self._save_to_file)

@@ -74,6 +74,7 @@ class Connection:
     * ``driver``: ``"module:factory"``, built in the agent process with
       ``driver_kwargs`` (see :mod:`waxx.util.device_state.connection_agent`
       for what the object must have).
+    * ``help`` / ``help_colors``: the pill's "What is this?", in plain words.
     * ``tooltip`` describes it on the GUI's pill; ``confirm`` is what the GUI
       says when asking whether to disconnect it (what stops).
     * ``auto``: open it whenever the machine is idle (see the module
@@ -98,6 +99,8 @@ class Connection:
     close_timeout_s: float = 3.0
     call_timeout_s: float = 5.0
     timeout_hint: str = ""
+    help: str = ""
+    help_colors: str = ""
 
     def validate(self) -> None:
         where = f"connection {self.key!r}"

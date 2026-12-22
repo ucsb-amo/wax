@@ -22,6 +22,7 @@ from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PyQt6.QtCore import QSize
 
 from waxx.util.dashboard.restyle import set_style, set_tooltip
+from waxx.util.dashboard.whats_this import enable_right_click_help, set_help
 from waxx.util.guis.als.als_gui_client import ALSGuiClient
 from waxx.util.guis.als.als_fiber_amplifier import ALSLaserController, ALSLaserStartupController
 
@@ -243,6 +244,13 @@ class SequenceProgressWindow(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent, Qt.WindowType.Window)
+        enable_right_click_help(self)
+        set_help(self,
+            "Shows each step while the laser is turning on or off. \"Interrupt Startup\" or "
+            "\"Interrupt Shutdown\" stops there and leaves the laser as it is at that moment, "
+            "possibly at part power.",
+            title="Sequence Progress",
+            colors="Step lights: gray not done, yellow in progress, green done.")
         self.setWindowTitle("Sequence Progress")
         self.setMinimumWidth(420)
         self._layout = QVBoxLayout(self)
@@ -929,6 +937,14 @@ class ALSControlGUI(QMainWindow):
         self.interlock_status_dot = StatusDot("ILOCK", tooltip="click to toggle the interlock")
         self.interlock_status_dot.clicked.connect(self._toggle_interlock_status)
         self.second_stage_status_dot = StatusDot("2ND", tooltip="click to toggle the second stage")
+        for part in (self.power_status_dot, self.interlock_status_dot, self.second_stage_status_dot):
+            set_help(part,
+                "The laser's three switches: its power supply, its safety lock, and its second "
+                "amplifier. Clicking one switches the real laser right away, without asking. "
+                "They go on in that order, and off in reverse once the power is at 0%.",
+                title="PWR / ILOCK / 2ND",
+                colors="Green ON, red OFF, gray \"?\" unknown because the laser is not "
+                       "connected.")
         self.second_stage_status_dot.clicked.connect(self._toggle_second_stage_status)
 
         self._status_dots = [
@@ -1004,6 +1020,11 @@ class ALSControlGUI(QMainWindow):
         power_col.setSpacing(5)
 
         power_box = QGroupBox("Power")
+        set_help(power_box,
+            "The power the laser has been told to give, in percent. To change it, click "
+            "\"Edit\", type a number and press Enter. The laser jumps straight to the new "
+            "power. It shows \"unknown\" when the laser is not connected.",
+            title="Power")
         self.power_box = power_box
         power_layout = QVBoxLayout(power_box)
         power_layout.setContentsMargins(6, 2, 6, 3)
@@ -1065,6 +1086,11 @@ class ALSControlGUI(QMainWindow):
         power_col.addWidget(power_box, 1)
 
         optical_box = QGroupBox("Optical Output")
+        set_help(optical_box,
+            "How much light the laser says it is making, in watts. Compare it with \"Power\" "
+            "to check that the laser is really working. It shows \"unknown\" when the laser is "
+            "not connected.",
+            title="Optical Output")
         self.optical_box = optical_box
         optical_layout = QVBoxLayout(optical_box)
         optical_layout.setContentsMargins(6, 2, 6, 3)
@@ -1108,6 +1134,11 @@ class ALSControlGUI(QMainWindow):
             telem_group.layout().addLayout(telem_inner)
         layout.addWidget(telem_group)
         self.telem_group = telem_group
+        set_help(self.telem_group,
+            "Readings from inside the laser: its temperature, the temperature it aims for, and "
+            "two currents. You need them only when something looks wrong. Click the title to "
+            "open or close this part.",
+            title="Telemetry")
 
         # ── Activity log: collapsible ────────────────────────────────
         try:
@@ -1132,6 +1163,10 @@ class ALSControlGUI(QMainWindow):
             log_box.layout().addWidget(self.log_output)
         layout.addWidget(log_box, 1)
         self.log_box = log_box
+        set_help(self.log_box,
+            "A list of what the laser's program has done, including errors. If you clicked "
+            "something and nothing happened, the reason is here.",
+            title="Activity Log")
 
         return container
     
@@ -1145,10 +1180,19 @@ class ALSControlGUI(QMainWindow):
         # Side-by-side (was stacked): one button row instead of two, so the
         # Controls box survives much deeper panel collapse.
         self.startup_button = QPushButton("Startup")
+        set_help(self.startup_button,
+            "Turns the laser on step by step: the three switches, a slow rise to 80% power, "
+            "about half an hour of warming up, then 100%. It starts right away, without asking.",
+            title="Startup")
         self.startup_button.clicked.connect(self._start_startup)
         layout.addWidget(self.startup_button)
 
         self.shutdown_button = QPushButton("Shutdown")
+        set_help(self.shutdown_button,
+            "Turns the laser off step by step: the power comes down slowly to 0%, then the "
+            "three switches go off. It starts right away, without asking, and anyone using the "
+            "tweezers loses the light.",
+            title="Shutdown")
         self.shutdown_button.clicked.connect(self._start_shutdown)
         layout.addWidget(self.shutdown_button)
 

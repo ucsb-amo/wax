@@ -45,6 +45,7 @@ class ToolWindow:
     label: str
     command: List[str]
     tooltip: str = ""
+    help: str = ""      # "What is this?", in plain words
 
 
 @dataclass

@@ -32,6 +32,7 @@ from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QMenu, QMessageBox, QPushButton
 
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import add_help_action, set_help
 from waxx.util.guis.qt_upkeep import delete_later, set_style_if_changed
 
 #: How often the pill asks the PDXC server for its snapshot (while visible).
@@ -81,6 +82,15 @@ class ApdStagePill(QPushButton):
                  client_factory: Callable[[], object] | None = None,
                  poll_ms: int = POLL_MS, parent=None):
         super().__init__("APD stage", parent)
+        set_help(self,
+            "A small stage that moves a beamsplitter (a half-mirror) to choose which detector "
+            "gets the light. \"Move in\" sends it to the APD, a fast light detector, and "
+            "blocks the Andor camera. \"Move out\" does the reverse. It moves right away, even "
+            "during a run.",
+            title="APD stage",
+            colors="Green: in or out (where it was last sent). Orange \"?\": position unknown. "
+                   "Purple: moving. Red \"no COM\": the stage is not connected. Gray: its "
+                   "server does not answer.")
         self._run_text = run_text or (lambda: "")
         self._record = record or (lambda line: None)
         self._client_factory = client_factory or _default_client_factory
@@ -278,6 +288,7 @@ class ApdStagePill(QPushButton):
         check = menu.addAction("Check now")
         check.setObjectName("apd_stage_check")
         check.triggered.connect(self.poll)
+        add_help_action(menu, self)
         return menu
 
     def _show_menu(self, pos) -> None:

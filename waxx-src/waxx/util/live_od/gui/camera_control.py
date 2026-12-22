@@ -54,6 +54,7 @@ from PyQt6.QtGui import (QColor, QFont, QFontMetrics, QPainter, QPainterPath, QP
 from PyQt6.QtWidgets import (QAbstractButton, QHBoxLayout, QMenu, QMessageBox, QSizePolicy,
                              QWidget, QWidgetAction)
 
+from waxx.util.dashboard.whats_this import set_help
 from waxx.util.live_od.gui.camera_menu import CONNECTED_STATES, STATES
 
 # ---------------------------------------------------------------------------
@@ -663,9 +664,27 @@ class CameraControl(QWidget):
         self._width_keys = None
 
         self.main_button = _CameraButton(10)
+        set_help(self,
+            "The camera this run uses, and its state. Outside a run, clicking connects it or "
+            "lets it go; hover to see which. During a run, clicking does nothing. The small "
+            "arrow lists the other cameras.",
+            title="Camera button",
+            colors="Gray: not connected. Brown: another program is using it. Purple: "
+                   "connecting. Green: connected. Teal: live picture. Blue: used by a run. "
+                   "Red: error. Bright red with white stripes: \"Persist\" is on. Gray with a "
+                   "red border: unknown.")
         self.arrow_button = _ArrowButton()
         self.cog_button = _GlyphButton("cog", self)
+        set_help(self.cog_button,
+            "Opens the camera's settings, such as gain, which change the real camera. Be "
+            "careful with \"Persist settings into runs\": while it is ticked, your gain and "
+            "readout settings replace those of everyone's runs.",
+            title="⚙ (camera settings)")
         self.live_button = _GlyphButton("movie", self)
+        set_help(self.live_button,
+            "Opens a window with a live picture from this camera. These pictures are not "
+            "saved. During a run you can watch but not change anything.",
+            title="Movie camera (live view)")
         self.cog_button.setToolTip("Camera settings")
         self.live_button.setToolTip("Live view")
         layout = QHBoxLayout(self)

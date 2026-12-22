@@ -28,6 +28,7 @@ from PyQt6.QtGui import QFont, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import QMainWindow, QVBoxLayout, QWidget
 
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import enable_right_click_help
 
 
 _LOG = logging.getLogger("waxx.dashboard.panel_window")
@@ -116,6 +117,7 @@ class PanelWindow(QMainWindow):
         vbox.addWidget(body, 1)
         header.show()
         body.show()
+        enable_right_click_help(container)      # for the title bar; the body has its own
         self.setCentralWidget(container)
         self._header = header
         self._body = body

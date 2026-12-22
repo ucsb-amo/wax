@@ -17,6 +17,7 @@ from PyQt6.QtCore import Qt, QEvent, pyqtSignal
 from PyQt6.QtGui import QFont, QGuiApplication
 from PyQt6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QPlainTextEdit,
                              QPushButton, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+from waxx.util.dashboard.whats_this import set_help
 from waxx.util.live_od.gui import theme
 
 # DEBUG lines (a few a shot) are kept too, so this holds a few runs' worth
@@ -132,6 +133,12 @@ class LogPanel(QWidget):
 
     def __init__(self):
         super().__init__()
+        set_help(self,
+            "Messages about runs and cameras. The drop-down chooses how much you see; errors "
+            "always show. The latest error also stays in a banner, with \"Copy\" and "
+            "\"Dismiss\" buttons, until you dismiss it.",
+            title="Log",
+            colors="Red text: error. Amber or orange text: warning.")
         self._records = deque(maxlen=MAX_RECORDS)   # (levelno, text, created)
         self._min_level, self._show_warnings = _FILTERS[_DEFAULT_FILTER][1:]
         self._collapsed = False

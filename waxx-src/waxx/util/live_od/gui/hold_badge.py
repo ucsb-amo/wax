@@ -29,6 +29,7 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QPushButton
 
 from waxx.util.dashboard import theme as dash_theme
+from waxx.util.dashboard.whats_this import set_help
 from waxx.util.device_state.person_hold import describe as describe_hold
 
 #: shown on the button while the hold is on
@@ -54,6 +55,12 @@ class HoldBadge(QPushButton):
     def __init__(self, parent=None, *, link=None, synchronous: bool = False,
                  log: Callable[[str, int], Any] | None = None, by: str | None = None):
         super().__init__(BADGE_TEXT, parent)
+        set_help(self,
+            "A hold is on, for example because someone pressed \"Abort\". Jobs from AI agents "
+            "and loops are waiting. Clicking ends the hold right away, without asking, so they "
+            "can start using the machine.",
+            title="HELD · Release",
+            colors="Amber: the hold is on.")
         self.link = link
         self._synchronous = bool(synchronous)
         self._log = log

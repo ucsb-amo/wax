@@ -11,6 +11,7 @@ Lays out (left-to-right) on a single row:
 * Conn badge (snapshot poller status; client panels, or a server panel whose
   pill is hidden)
 * Optional :class:`ComStatusButton` driven by the snapshot's ``"com"`` key
+* "?" button: says what the panel is (panels that have a help text)
 * Pop-out button (moves the panel into an independent top-level window)
 
 Qt's built-in QDockWidget close button is *not* drawn when a custom
@@ -37,6 +38,7 @@ from PyQt6.QtWidgets import (
 from waxx.util.dashboard import theme
 from waxx.util.dashboard.restyle import set_style, set_tooltip
 from waxx.util.dashboard.server_supervisor import SupervisorState
+from waxx.util.dashboard.whats_this import add_help_action, help_for, set_help, show_help
 from waxx.util.dashboard.widgets import ComStatusButton
 
 
@@ -156,6 +158,14 @@ class PanelHeaderBar(QWidget):
         if is_server:
             layout.addSpacing(6)
             self._pill = _ServerPill(self)
+            set_help(self._pill,
+                "The server is the program in the background that talks to this panel's "
+                "hardware. Click for \"Start\", \"Stop\" and \"Restart\". Stopping it cuts "
+                "everyone off from that hardware. Only the Monitor server asks first.",
+                title="Server",
+                colors="Gray: stopped (idle). Yellow: starting, stopping, or still connecting. "
+                       "Green: running (or started elsewhere). Red: crashed, failed, or "
+                       "running but not answering.")
             menu = self._pill.menu_
             self._start_btn = menu.addAction("Start")
             self._stop_btn = menu.addAction("Stop")
@@ -163,6 +173,7 @@ class PanelHeaderBar(QWidget):
             self._start_btn.triggered.connect(lambda _c=False: self.start_clicked.emit())
             self._stop_btn.triggered.connect(lambda _c=False: self.stop_clicked.emit())
             self._restart_btn.triggered.connect(lambda _c=False: self.restart_clicked.emit())
+            add_help_action(menu, self._pill)
             layout.addWidget(self._pill)
             self.set_state(SupervisorState.IDLE)
             self._refresh_pill()
@@ -171,6 +182,13 @@ class PanelHeaderBar(QWidget):
 
         # Conn badge - small pill, hidden until the first poll result.
         self._conn_badge = QLabel("—", self)
+        set_help(self._conn_badge,
+            "Says whether this panel is getting answers from its server, the background "
+            "program that talks to the hardware. If not, the numbers in the panel may be old. "
+            "Hover over it for the reason.",
+            title="OK / -- / … / ERR",
+            colors="Green \"OK\": connected. Yellow \"…\": connecting. Gray \"--\": not "
+                   "connected. Red \"ERR\": not answering or error.")
         self._conn_badge.setVisible(False)
         self._conn_badge.setStyleSheet(f"QLabel {{ {theme.pill_css(theme.OFF)} }}")
         layout.addWidget(self._conn_badge)
@@ -179,15 +197,33 @@ class PanelHeaderBar(QWidget):
         self._com_btn: Optional[ComStatusButton] = None
         if com_label:
             self._com_btn = ComStatusButton(com_label, parent=self)
+            set_help(self._com_btn,
+                "The cable connection between the server and its device. Clicking a connected "
+                "one disconnects it for everyone, after asking. Clicking a disconnected one "
+                "connects it. The interlock's cannot be disconnected while the magnets are on.",
+                title="COM port",
+                colors="Green ✓: connected. Yellow ⋯: connecting. Gray ·: disconnected. Red ✗: "
+                       "error. Dark gold ⏸: disconnected by hand.")
             self._com_btn.setToolTip(f"{com_label} — waiting for the server's first snapshot")
             layout.addWidget(self._com_btn)
 
-        # Window-ish glyphs: pop out, close.
+        # Help, then the window-ish glyphs: pop out, close.
         layout.addSpacing(2)
+        self._help_btn = _glyph_button("?", "What is this panel?", self)
+        self._help_btn.setVisible(False)          # until the panel has a text (set_help)
+        self._help_btn.clicked.connect(lambda _c=False: show_help(self, near=self._help_btn))
+        layout.addWidget(self._help_btn)
         self._popout_btn = _glyph_button("⧉", "Pop out into its own window (own taskbar entry)", self)
+        set_help(self._popout_btn,
+            "Moves this panel into its own window, for example onto a second screen. Click it "
+            "again, or close that window, to put the panel back.",
+            title="⧉")
         self._popout_btn.clicked.connect(self.popout_clicked)
         layout.addWidget(self._popout_btn)
         self._close_btn = _glyph_button("✕", "Hide panel (re-open from the Panels menu)", self)
+        set_help(self._close_btn,
+            "Hides this panel. Nothing is turned off. To see it again, use the \"Panels\" menu.",
+            title="✕")
         self._close_btn.clicked.connect(self.close_clicked)
         layout.addWidget(self._close_btn)
 
@@ -197,6 +233,17 @@ class PanelHeaderBar(QWidget):
 
     def title(self) -> str:
         return self._title.text()
+
+    def set_help(self, text: str, colors: str = "") -> None:
+        """What the panel is, for the "?" button (hidden without a text)."""
+        set_help(self, text, title=self.title(), colors=colors)
+        self._help_btn.setVisible(bool(text))
+
+    def set_server_help(self, text: str) -> None:
+        """What this panel's own server does, in place of the general text."""
+        if self._pill is not None and text:
+            general = help_for(self._pill)
+            set_help(self._pill, text, title=general.title, colors=general.colors)
 
     def com_button(self) -> Optional[ComStatusButton]:
         return self._com_btn

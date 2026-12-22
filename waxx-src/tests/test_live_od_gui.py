@@ -1198,7 +1198,7 @@ def test_one_colormap_for_all_images_from_the_context_menu(viewer, app):
     for menu in menus:
         # nothing of pyqtgraph's (View All, X / Y axis, Mouse Mode) ...
         titles = [a.text() for a in menu.actions() if a.isVisible()]
-        assert titles == ["Add marker here", "Markers…", "Colormap"]
+        assert [t for t in titles if t] == ["Add marker here", "Markers…", "Colormap", "What is this?"]
     # ... and the menu pops up without the plot's Plot Options or the scene's Export...
     from PyQt6.QtCore import QPointF
     popped = []

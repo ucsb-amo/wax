@@ -91,7 +91,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from waxx.util.dashboard import layout_solver, theme
+from waxx.util.dashboard import layout_solver, theme, whats_this
 from waxx.util.dashboard.layout_picker import LayoutPicker
 from waxx.util.dashboard.layout_store import DEFAULT_NAME, LayoutSnapshot, LayoutStore
 from waxx.util.dashboard.logging_setup import active_log_dir, pop_boot_warnings
@@ -100,6 +100,7 @@ from waxx.util.dashboard.panel_container import IMPORT_LOCK, ClientPanel, Server
 from waxx.util.dashboard.panel_finder import PanelEntry, PanelFinder
 from waxx.util.dashboard.panel_window import PanelWindow
 from waxx.util.dashboard.server_supervisor import SupervisorState, shutdown_all
+from waxx.util.dashboard.whats_this import set_help
 
 
 _LOG = logging.getLogger("waxx.dashboard.window")
@@ -1375,9 +1376,18 @@ class DashboardMainWindow(QMainWindow):
 
     def _build_menu(self) -> None:
         mb = self.menuBar()
+        set_help(mb,
+            "One window that holds all the lab's panels. You can move, stack, hide or pop out "
+            "each one. On a server dashboard, do not close the window casually: that stops the "
+            "servers it started, for everyone.",
+            title="Dashboard window")
 
         # --- Panels -----------------------------------------------------
         panels_menu = mb.addMenu("&Panels")
+        set_help(panels_menu.menuAction(),
+            "A list of all the panels, with a tick by the ones you can see. Use it to show or "
+            "hide one, or to bring back panels in their own windows.",
+            title="Panels")
         self._find_act = QAction("Find panel…", self)
         # Plain Ctrl+F is caught in keyPressEvent instead, so a panel with a
         # search of its own (device control) keeps Ctrl+F while it has focus.
@@ -1407,6 +1417,10 @@ class DashboardMainWindow(QMainWindow):
 
         # --- Layout -----------------------------------------------------
         self._layout_menu = mb.addMenu("&Layout")
+        set_help(self._layout_menu.menuAction(),
+            "Choose, save or manage arrangements of the panels. \"Put panels back as before\" "
+            "undoes the last rearranging. Nothing here touches the hardware.",
+            title="Layout")
         self._layout_menu.aboutToShow.connect(self._rebuild_layout_menu)
         self._revert_act = QAction("Revert to saved layout", self)
         self._revert_act.setToolTip("Re-apply the selected layout, dropping changes made since")
@@ -1419,15 +1433,30 @@ class DashboardMainWindow(QMainWindow):
 
         # --- Servers (rebuilt on open so it reflects live state) ---------
         self._servers_menu = mb.addMenu("&Servers")
+        set_help(self._servers_menu.menuAction(),
+            "Start, stop or restart any server, including ones without a panel. Stopping one "
+            "cuts everyone off from its hardware. Only the Monitor server and \"Stop all "
+            "running servers\" ask first.",
+            title="Servers",
+            colors="Green: running. Yellow: starting or stopping. White: stopped. Red: "
+                   "crashed. Orange: started somewhere else.")
         self._servers_menu.aboutToShow.connect(self._rebuild_servers_menu)
 
         # --- Tools ------------------------------------------------------
         tools_menu = mb.addMenu("&Tools")
         self._logs_act = QAction("Open log folder", self)
+        set_help(self._logs_act,
+            "Opens the folder on this computer where the dashboard keeps its record of "
+            "messages. Useful when someone asks you for a log.",
+            title="Open log folder")
         self._logs_act.setShortcut(QKeySequence("Ctrl+L"))
         self._logs_act.triggered.connect(self._open_log_folder)
         tools_menu.addAction(self._logs_act)
         self._errors_act = QAction("Show recent errors", self)
+        set_help(self._errors_act,
+            "Opens the \"Log\" panel with only warnings and errors showing. It also clears any "
+            "word typed in its search box.",
+            title="Show recent errors")
         self._errors_act.setShortcut(QKeySequence("Ctrl+E"))
         self._errors_act.triggered.connect(self._show_recent_errors)
         tools_menu.addAction(self._errors_act)
@@ -1439,6 +1468,10 @@ class DashboardMainWindow(QMainWindow):
         tb.setFloatable(False)
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         find_btn = QToolButton(tb)
+        set_help(find_btn,
+            "Type a panel's name, or a word for what it does, such as \"queue\". The panel "
+            "comes to the front, even if it was hidden or behind a tab. Ctrl+F also opens this.",
+            title="🔍 Find panel")
         find_btn.setDefaultAction(self._find_act)
         find_btn.setText("\U0001F50D Find panel")
         find_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
@@ -1586,6 +1619,7 @@ class DashboardMainWindow(QMainWindow):
         Find / Bring to front, then the panels' show / hide ticks (the same
         actions as the Panels menu, so a popped-out panel is handled too)."""
         menu = QMenu(self)
+        whats_this.add_panel_entry(menu, self._panels)
         menu.addAction(self._find_act)
         bring = menu.addMenu("Bring to front")
         self._fill_bring_to_front_menu(bring)
@@ -1726,12 +1760,23 @@ class DashboardMainWindow(QMainWindow):
 
         # Shown only after a fit on open rearranged the panels.
         self._put_back_btn = QPushButton("Put panels back", sb)
+        set_help(self._put_back_btn,
+            "The dashboard did not fit this screen when it opened, so it rearranged the "
+            "panels. Click to have them as they were. It then leaves them alone on this screen "
+            "size, even if they do not fit.",
+            title="Put panels back")
         self._put_back_btn.setToolTip("Undo the rearranging that was done to fit this screen")
         self._put_back_btn.clicked.connect(self._put_layout_back)
         self._put_back_btn.hide()
         sb.addPermanentWidget(self._put_back_btn)
 
         self._counts_btn = QToolButton(sb)
+        set_help(self._counts_btn,
+            "How many of this dashboard's servers are running and stopped. If any have "
+            "crashed, it names them. Click it to open the \"Servers\" menu.",
+            title="running / idle",
+            colors="Text is red if any server crashed or failed, yellow if any is starting or "
+                   "stopping, otherwise plain.")
         self._counts_btn.setAutoRaise(True)
         self._counts_btn.setToolTip("Server states — click for the Servers menu")
         self._counts_btn.setStyleSheet(f"QToolButton {{ color: {theme.FG}; padding: 0 8px; border: 0; }}")
@@ -1742,9 +1787,22 @@ class DashboardMainWindow(QMainWindow):
         sb.addPermanentWidget(self._network_btn)
 
         self._datadir_lbl = _perm("", "Shared data directory reachability")
+        set_help(self._datadir_lbl,
+            "Says whether this computer can reach the shared drive where the lab's data is "
+            "kept. If it says \"data dir UNREACHABLE\", fix that before you take data.",
+            title="data dir OK",
+            colors="Gray \"data dir OK\": reachable. Red \"data dir UNREACHABLE\": not "
+                   "reachable.")
         self._host_lbl = _perm(f"{platform.node()}  {self._host_ip}", "This PC and its lab-subnet IP")
+        set_help(self._host_lbl,
+            "The name and network address of the computer you are sitting at. Servers started "
+            "from this dashboard run on it.",
+            title="Computer name and address")
 
         self._log_btn = QToolButton(sb)
+        set_help(self._log_btn,
+            "Opens the folder of saved log files.",
+            title="log")
         self._log_btn.setAutoRaise(True)
         self._log_btn.setText("log")
         self._log_btn.setStyleSheet(f"QToolButton {{ color: {theme.FG_MUTED}; padding: 0 8px; border: 0; }}")
@@ -2155,6 +2213,11 @@ class DashboardMainWindow(QMainWindow):
         menu.addAction(self._revert_act)
         menu.addAction(self._put_back_act)
         auto = menu.addMenu("Auto-arrange")
+        set_help(auto.menuAction(),
+            "Arranges the panels for you so that they all fit. If there is not enough room, "
+            "some go behind tabs. To undo it, choose \"Put panels back as before\" in the "
+            "\"Layout\" menu.",
+            title="Auto-arrange")
         auto.setToolTipsVisible(True)
         fit = QAction("Fit this window", auto)
         fit.setToolTip("Re-dock the shown panels for the window's present size: main panels "

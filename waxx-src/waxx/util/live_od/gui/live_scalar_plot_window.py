@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
 # waxa.units, not waxa.plotting.units: the latter is a shim whose package
 # __init__ pulls in matplotlib and scipy -- ~1 s on the GUI thread.
 from waxa.units import detect_unit
+from waxx.util.dashboard.whats_this import enable_right_click_help, set_help
 
 # ---------------------------------------------------------------------------
 # Metric registry
@@ -125,6 +126,12 @@ class LiveScalarPlotWindow(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        enable_right_click_help(self)
+        set_help(self,
+            "Plots one result from each shot, such as the atom number, as the run goes. You "
+            "choose what to plot and what goes along the bottom. \"Clear\" empties the graph, "
+            "not the data.",
+            title="Live Scalar Plot")
         self.setWindowTitle("Live Scalar Plot")
         self.resize(720, 460)
 

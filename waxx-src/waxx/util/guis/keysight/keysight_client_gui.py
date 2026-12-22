@@ -37,6 +37,7 @@ from PyQt6.QtWidgets import (
 
 from waxx.util.dashboard import theme
 from waxx.util.dashboard.restyle import set_style
+from waxx.util.dashboard.whats_this import set_help
 from waxx.util.guis.keysight.keysight_client import KeysightClient
 
 T_UPDATE_MS = 250
@@ -140,6 +141,14 @@ class _SupplyRow(QWidget):
 
     def _build_ui(self) -> None:
         self.value_btn = QPushButton("…")
+        set_help(self.value_btn,
+            "One supply's current, or a word if something is wrong. Clicking acts on the real "
+            "supply. \"OFF\": turns it on, after asking. \"CXN_ERR\": tries to connect again. "
+            "A fault code: clears the fault, without asking.",
+            title="500 A / 170 A",
+            colors="Orange \"CXN_ERR\": no connection. Orange \"OFF\": its output is off. Red "
+                   "number: more current than usual. A code such as PF (power failed) or OT "
+                   "(too hot): the supply reports a fault.")
         self.value_btn.clicked.connect(self._on_click)
         self.value_btn.setToolTip(
             f"{self._max_current} A supply at {self._ip}\n"
@@ -155,6 +164,11 @@ class _SupplyRow(QWidget):
         # Small caption instead of "170 A supply current = ": the number is
         # what people read, the caption only says which supply it belongs to.
         caption = QLabel(f"{self._max_current} A")
+        set_help(caption,
+            "A supply has given more current than usual (the red number) for over a minute. "
+            "The flashing is only a reminder and turns nothing off. Check that someone means "
+            "the coils to be on.",
+            title="Flashing yellow")
         caption.setStyleSheet(f"font-size: {CAPTION_PT}pt; color: {theme.FG_MUTED};")
         caption.setToolTip(f"{self._max_current} A supply, {self._ip}")
 
@@ -244,6 +258,10 @@ class _CurrentPlot(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        set_help(self,
+            "A graph of both currents over the last while. The button shows or hides it, and "
+            "the box sets how many seconds you see.",
+            title="history")
         self._t: dict[str, deque] = {}
         self._y: dict[str, deque] = {}
         self._last_seq: dict[str, int] = {}

@@ -32,15 +32,16 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from waxx.util.dashboard.whats_this import enable_right_click_help, set_help
 from waxx.util.live_od.gui import theme
 from waxx.util.live_od.gui.plotter import LiveODPlotter, ShotPlotData
 from waxx.util.live_od.gui.viewer import LiveODViewer
 from waxx.util.live_od.gui.live_scalar_plot_window import LiveScalarPlotWindow
 from waxx.util.live_od.gui.fk_tof_window import FkTofWindow
-from waxx.util.live_od.gui.adjust_panel import AdjustPanel
+from waxx.util.live_od.gui.adjust_panel import ADJUST_BUTTON_HELP, AdjustPanel
 from waxx.util.live_od.gui.camera_control import CameraControl
 from waxx.util.live_od.gui.tool_windows import ToolLauncher
-from waxx.util.live_od.gui.status_strip import ACTIVE_STATES, StatusStrip
+from waxx.util.live_od.gui.status_strip import ABORT_HELP, ACTIVE_STATES, StatusStrip
 from waxx.util.live_od.gui.hold_badge import HoldBadge
 from waxx.util.live_od.gui.run_again_button import RunAgainButton
 
@@ -293,6 +294,12 @@ class RemoteViewerWindow(QWidget):
 
     def __init__(self, ip: str = None, port: int = None, settings=None):
         super().__init__()
+        enable_right_click_help(self)
+        set_help(self,
+            "liveOD's pictures and run status, shown on another computer. It is not only for "
+            "looking: \"Abort\", \"Run again next\", the camera button and \"Adjust\" work on "
+            "the real experiment.",
+            title="LiveOD Viewer")
 
         self._requested_ip   = ip
         self._requested_port = port
@@ -333,6 +340,7 @@ class RemoteViewerWindow(QWidget):
         self._adjust_panel.value_changed_signal.connect(self._on_remote_adjust_value_changed)
         self._adjust_panel.spec_updated_signal.connect(self._on_remote_spec_updated)
         self._adjust_button = QPushButton("Adjust")
+        set_help(self._adjust_button, ADJUST_BUTTON_HELP)
         self._adjust_button.setEnabled(False)
         self._adjust_button.clicked.connect(self._open_adjust_panel)
 
@@ -457,6 +465,7 @@ class RemoteViewerWindow(QWidget):
         # Abort, as in the acquisition window: it aborts the run in progress and
         # nothing else (with no run, the server is asked first and nothing is sent)
         self.abort_button = QPushButton("Abort")
+        set_help(self.abort_button, ABORT_HELP)
         self.abort_button.setFixedWidth(56)
         self.abort_button.setToolTip(
             "Stop the run now and delete its data file; ignored while a run is being saved "
@@ -469,6 +478,9 @@ class RemoteViewerWindow(QWidget):
         theme.notifier().changed.connect(self._restyle)
         self.connection_label.setFixedWidth(170)
         self.reconnect_button = QPushButton("Reconnect")
+        set_help(self.reconnect_button,
+            "Looks for liveOD on the lab network again. Click it if the pictures stop updating.",
+            title="Reconnect")
         self.reconnect_button.clicked.connect(self._on_reconnect_clicked)
 
         status_row = QHBoxLayout()

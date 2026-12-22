@@ -64,6 +64,7 @@ from PyQt6.QtWidgets import (
 )
 
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import set_help
 from waxx.util.device_state import loop_scan
 from waxx.util.device_state.person_hold import LAPSE_CHOICES, describe as describe_hold
 from waxx.util.guis.composite_panel import (
@@ -243,6 +244,11 @@ class SequenceCard(QFrame):
 
     def __init__(self, panel: "SequencesPanel", kind: str, key: str = ""):
         super().__init__()
+        set_help(self,
+            "\"Start\" runs this experiment over and over on the real machine. \"Stop\" lets "
+            "the run in progress finish and save, then ends the loop. The \"▾\" arrow shows "
+            "the text it prints.",
+            title="Loop card")
         self.panel = panel
         self.kind = kind
         self.key = key
@@ -261,6 +267,12 @@ class SequenceCard(QFrame):
         row = QHBoxLayout()
         row.setSpacing(8)
         self.start_button = QPushButton("Start" if kind == "run_loop" else "Run")
+        if kind != "run_loop":
+            set_help(self.start_button,
+                "Runs a short experiment that puts the hardware into its atom-trapping (MOT) "
+                "settings, with beams and coil on. Use it when the device values on screen may "
+                "be wrong; afterward they match the hardware again.",
+                title="Run")
         self.stop_button = QPushButton("Stop") if kind == "run_loop" else None
         for b in (self.start_button, self.stop_button):
             if b is None:
@@ -294,6 +306,12 @@ class SequenceCard(QFrame):
         self.next_category = DEFAULT_LOOP_CATEGORY
         self._syncing = False
         self.category_button = QToolButton()
+        set_help(self.category_button,
+            "Chooses who goes first once you press \"Start\". With \"yields to agents\", jobs "
+            "from AI agents interrupt the loop between runs, and it starts again afterward. "
+            "With \"holds\", they wait. A person's job goes ahead of either.",
+            title="yields to agents / holds",
+            colors="Amber: holds. Gray: yields to agents.")
         self.category_button.setCheckable(True)
         self.category_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.category_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -302,6 +320,10 @@ class SequenceCard(QFrame):
         row.addWidget(self.category_button)
         #: ⚙: the loop's scan settings (shown when the server offers them).
         self.settings_button = QToolButton()
+        set_help(self.settings_button,
+            "Sets what the loop changes from shot to shot: the first and last value, how many "
+            "values in between, and how many repeats. A change takes effect from the next run.",
+            title="⚙")
         self.settings_button.setText("⚙")
         self.settings_button.setAutoRaise(True)
         self.settings_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)

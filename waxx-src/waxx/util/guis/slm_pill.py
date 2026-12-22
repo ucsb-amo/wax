@@ -31,6 +31,7 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QMenu, QPushButton
 
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import add_help_action, set_help
 from waxx.util.guis.qt_upkeep import delete_later, set_style_if_changed
 
 #: service state -> (pill colour, word); colours as the connection bar's pills
@@ -135,6 +136,13 @@ class SlmPill(QPushButton):
 
     def __init__(self, can_launch: bool = False, parent=None):
         super().__init__("SLM", parent)
+        set_help(self,
+            "The SLM is a screen that shapes a laser beam. It is set up afresh about once an "
+            "hour. Click to see when that is due, to do it now, to restart its server, or to "
+            "read its log.",
+            title="SLM",
+            colors="Green: ready. Orange: the hourly setup is due. Purple: setting up or "
+                   "restarting. Red: failed or not answering. Gray: unknown.")
         self.can_launch = bool(can_launch)
         self.snapshot: dict | None = None
         self.reported = False
@@ -284,6 +292,7 @@ class SlmPill(QPushButton):
             launch = menu.addAction("Launch spot finder")
             launch.setObjectName("slm_launch_spot_finder")
             launch.triggered.connect(self.spot_finder_requested.emit)
+        add_help_action(menu, self)
         return menu
 
     def _show_menu(self, pos) -> None:

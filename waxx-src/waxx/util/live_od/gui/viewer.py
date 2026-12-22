@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QSplitter, QLabe
 from PyQt6.QtGui import QAction, QKeySequence, QPainterPath, QShortcut
 from PyQt6.QtCore import Qt, QEvent, QRectF, pyqtSignal
 
+from waxx.util.dashboard.whats_this import add_help_action, set_help, show_help
 from waxx.util.live_od.gui import theme
 from waxx.util.live_od.gui.log_panel import LogPanel
 from waxx.util.live_od.log import get_logger
@@ -341,6 +342,10 @@ class LiveODViewer(QWidget):
 
         # (`um_checkbox`: it was a checkbox in the View menu before it was a button)
         self.um_checkbox = QPushButton("µm")
+        set_help(self.um_checkbox,
+            "Switches the distances on screen between camera pixels and micrometers. It is "
+            "grayed out until a run has told liveOD how big a pixel is.",
+            title="µm")
         self.um_checkbox.setCheckable(True)
         self.um_checkbox.setFixedWidth(34)
         self.um_checkbox.setToolTip(
@@ -364,11 +369,21 @@ class LiveODViewer(QWidget):
         for spinner in (self.od_min_spinner, self.od_max_spinner):
             spinner.valueChanged.connect(self._on_od_spinner_changed)
         self.od_auto_button = QPushButton('Auto')
+        for part in (self.od_min_spinner, self.od_max_spinner, self.od_auto_button):
+            set_help(part,
+                "The lowest and highest OD that the colors cover. \"Auto\" picks both to suit "
+                "the picture on screen. This changes only how the picture looks.",
+                title="OD color scale boxes and Auto")
         self.od_auto_button.setToolTip("Set the OD colour scale from the shot on screen")
         self.od_auto_button.clicked.connect(self.auto_od_levels)
 
         # --- ROI ---
         self.roi_button = QPushButton('ROI')
+        set_help(self.roi_button,
+            "Draws a box that you place around the atoms. Only what is inside is counted; with "
+            "no box, the whole picture counts. Zooming does not matter. Right-click places the "
+            "box for you. Saved data is not affected.",
+            title="ROI")
         self.roi_button.setCheckable(True)
         self.roi_button.setToolTip("Crop the OD image and the profiles to a rectangle.\n"
                                    "Right-click: Auto ROI (the View menu sets how many shots "
@@ -382,6 +397,10 @@ class LiveODViewer(QWidget):
         # --- other windows (FK TOF's button is gone while nobody uses it; the
         # fk_tof_requested signal stays so the windows' wiring need not change) ---
         self.live_plot_button = QPushButton('Plot')
+        set_help(self.live_plot_button,
+            "Opens a graph with one point per shot, such as the atom number. Use it to watch a "
+            "result take shape during a run.",
+            title="Plot")
         self.live_plot_button.setToolTip("Per-shot atom number and fit results against the scan (L)")
         self.live_plot_button.clicked.connect(self.live_plot_requested)
         self._windows_layout = QHBoxLayout()
@@ -404,6 +423,12 @@ class LiveODViewer(QWidget):
         self.pause_button.setCheckable(True)
         self.pause_button.toggled.connect(self._on_pause_toggled)
         self.history_label = QLabel()
+        for part in (self.prev_shot_button, self.next_shot_button, self.pause_button, self.history_label):
+            set_help(part,
+                "The arrows step back and forward through recent shots. The pause button keeps "
+                "the present picture on screen, then says \"Live\"; click that to catch up. "
+                "The run itself carries on.",
+                title="◀ ▶ and pause")
         self.image_count_label = QLabel('Shot count: 0/0')
 
         # --- the things set once and left alone live in the View menu ---
@@ -437,12 +462,22 @@ class LiveODViewer(QWidget):
         self.auto_roi_row.setLayout(auto_roi_layout)
 
         self.view_button = QToolButton()
+        set_help(self.view_button,
+            "Choices about how the pictures are shown, such as zooming them all together, "
+            "showing profiles, or averaging the last few shots. \"Clear images\" empties the "
+            "screen. Saved data is not affected.",
+            title="View")
         self.view_button.setText("View  ")    # room for the menu arrow
         self.view_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.view_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.view_button.setToolTip("Lock views, profiles (P), markers on raw frames, shot averaging, auto ROI, clear")
         view_menu = QMenu(self.view_button)
         self.markers_button = QPushButton('Markers')
+        set_help(self.markers_button,
+            "A marker is a pin you put on the picture to remember a place. Double-click the "
+            "picture to add one. This button lists them, so you can name, recolor, hide or "
+            "delete them.",
+            title="Markers")
         self.markers_button.setToolTip(
             "The markers on this camera's image: add, label, reshape, resize, recolor, hide, "
             "delete. Hover a row to light its marker up.\n"
@@ -470,9 +505,17 @@ class LiveODViewer(QWidget):
         self.view_button.setMenu(view_menu)
 
         self.settings_button = QToolButton()
+        set_help(self.settings_button,
+            "Settings for this window only: how far the OD colors can go, and dark mode.",
+            title="⚙ (window settings)")
         self.settings_button.setText("⚙")
         self.settings_button.setToolTip("Settings: OD scale limits, dark mode")
         self.settings_button.clicked.connect(self.open_settings_dialog)
+        # what this window is; its "Point at something" explains any one button
+        self.help_button = QToolButton()
+        self.help_button.setText("?")
+        self.help_button.setToolTip("What is this window?")
+        self.help_button.clicked.connect(lambda _c=False: show_help(self, near=self.help_button))
 
         # Qt gives a push button a 75 px minimum whatever it says; a toolbar of short
         # words is a third narrower with each sized to its text.
@@ -500,6 +543,7 @@ class LiveODViewer(QWidget):
             row.addWidget(widget)
         row.addStretch()
         row.addLayout(self._windows_layout)
+        row.addWidget(self.help_button)
         row.addWidget(self.settings_button)
         self._toolbar_row = row
 
@@ -515,6 +559,10 @@ class LiveODViewer(QWidget):
         self._raw_labels = {}
 
         self._raw_images_widget = QSplitter(Qt.Orientation.Horizontal)
+        set_help(self._raw_images_widget,
+            "The three pictures the camera really took: the laser with the atoms in it, the "
+            "laser alone, and darkness. liveOD compares them to work out the OD picture.",
+            title="Atoms + light, Light only, Dark")
         for name, view, title in (('atoms', self.img_atoms_view, 'Atoms + light'),
                                   ('light', self.img_light_view, 'Light only'),
                                   ('dark', self.img_dark_view, 'Dark')):
@@ -533,7 +581,7 @@ class LiveODViewer(QWidget):
             self._raw_labels[name] = label
             self._set_raw_label(name)
             self._raw_images_widget.addWidget(view)
-            self._extend_image_menu(view.getView(), view.scene)
+            self._extend_image_menu(view.getView(), view.scene, self._raw_images_widget)
             view.getView().sigRangeChanged.connect(
                 lambda *args, v=view: self._sync_image_views(v))
             view.getView().sigRangeChanged.connect(
@@ -541,6 +589,11 @@ class LiveODViewer(QWidget):
 
     def _build_od_plot(self):
         self.od_plot = pg.PlotWidget()
+        set_help(self.od_plot,
+            "The latest shot as an OD picture: with the usual colors, the brighter a spot, the "
+            "more light the atoms there blocked. Numbers about the cloud are at the top. The "
+            "menu in the bottom right corner shows a raw picture here instead.",
+            title="OD image")
         self.od_plot.setXRange(0, 512, padding=0)
         self.od_plot.setYRange(0, 512, padding=0)
         self.od_plot.setAspectLocked(True)
@@ -635,7 +688,7 @@ class LiveODViewer(QWidget):
         self.od_plot.installEventFilter(self)
 
         # markers and the colormap in the image's right-click menu (M also adds a marker)
-        self._extend_image_menu(self.od_plot.getViewBox(), self.od_plot.scene())
+        self._extend_image_menu(self.od_plot.getViewBox(), self.od_plot.scene(), self.od_plot)
         self.od_plot.getViewBox().sigResized.connect(lambda *_: self._place_overlays())
 
         vb = self.od_plot.getViewBox()
@@ -1533,7 +1586,7 @@ class LiveODViewer(QWidget):
             point = view_box.mapSceneToView(ev.scenePos())
             self.add_marker((point.x(), point.y()))
 
-    def _extend_image_menu(self, view_box, scene):
+    def _extend_image_menu(self, view_box, scene, shown):
         """An image's right-click menu is markers and the colormap, nothing else. The
         raw frames and the OD image share pixel coordinates and one colormap, so the
         menu is the same on all four.
@@ -1564,6 +1617,7 @@ class LiveODViewer(QWidget):
         menu.addAction(add_action)
         menu.addAction(panel_action)
         menu.addMenu(cmap_menu)
+        add_help_action(menu, shown)
 
     def eventFilter(self, watched, event):
         if watched is self.od_plot and event.type() == QEvent.Type.Resize:

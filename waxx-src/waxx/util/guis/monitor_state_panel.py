@@ -82,6 +82,7 @@ from PyQt6.QtWidgets import (
 )
 
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import HelpText, add_help_action, set_help
 from waxx.util.dashboard.widgets import ElidedLabel
 from waxx.util.device_state.op_journal import describe_entry
 from waxx.util.device_state.run_queue_client import default_by
@@ -286,6 +287,13 @@ class MonitorStatePanel(QWidget):
 
         # -- the bar ------------------------------------------------------------------
         self.bar = QFrame()
+        set_help(self.bar,
+            "Says whether live control is on, or whether a run is using the machine. Live "
+            "control is the program that lets people change hardware by hand between runs. A "
+            "run taking over from it is normal.",
+            title="Live control sentence",
+            colors="Dot: green live control is on, blue a run is using the machine, amber "
+                   "starting or off, red the server does not answer.")
         self.bar.setObjectName("state_bar")
         self.bar.setStyleSheet(f"QFrame#state_bar {{ background: {theme.BG_CARD};"
                                f" border: 1px solid {theme.BORDER}; border-radius: 6px; }}")
@@ -293,6 +301,11 @@ class MonitorStatePanel(QWidget):
         row.setContentsMargins(4, 3, 8, 3)
         row.setSpacing(6)
         self.toggle = QToolButton()
+        set_help(self.toggle,
+            "The arrow at the left opens more detail: what live control is doing, whether the "
+            "device values on screen can be relied on, any run that never finished, and what "
+            "happened recently. Opening it changes nothing.",
+            title="Details arrow")
         self.toggle.setAutoRaise(True)
         self.toggle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.toggle.clicked.connect(lambda _=False: self.set_expanded(not self.expanded))
@@ -313,6 +326,12 @@ class MonitorStatePanel(QWidget):
             self.monitor_button.clicked.connect(lambda _=False: self.monitor_clicked.emit())
         row.addWidget(self.monitor_button)
         self.trust_chip = QLabel("The device tabs may not match the hardware")
+        set_help(self.trust_chip,
+            "The values shown in Device Control may be wrong, for example after a run stopped "
+            "early. Open the Device Control panel; the banner there has the buttons that fix "
+            "it.",
+            title="The device tabs may not match the hardware",
+            colors="Red text: needs attention.")
         self.trust_chip.setStyleSheet(f"color: {ERR_TEXT}; font-size: 11px;")
         self.trust_chip.hide()
         row.addWidget(self.trust_chip)
@@ -321,6 +340,10 @@ class MonitorStatePanel(QWidget):
         self.sequences_chip = QLabel("")
         row.addWidget(self.sequences_chip)
         self.sequences_toggle = QToolButton()
+        set_help(self.sequences_toggle,
+            "A loop is an experiment that repeats, run after run, until someone stops it. "
+            "Click to see the loops the lab has. Starting one runs the real machine.",
+            title="Loops")
         self.sequences_toggle.setText("Loops")
         self.sequences_toggle.setAutoRaise(True)
         self.sequences_toggle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -445,16 +468,28 @@ class MonitorStatePanel(QWidget):
         menu = QMenu(tool)
         menu.setToolTipsVisible(True)
         self.monitor_action = menu.addAction("Start live control")
+        set_help(self.monitor_action,
+            "Turns on live control, the program that lets people change hardware by hand "
+            "between runs. If a run may be using the machine it asks first, because starting "
+            "would cut that run off. \"Restart live control\" is in the \"⋯\" menu.",
+            title="Start live control")
         self.monitor_action.triggered.connect(lambda _=False: self.monitor_clicked.emit())
         self.monitor_action.setVisible(not self._external_monitor)
         # warm start (the run queue's), a person's switch
         self.warm_box = QCheckBox("Prepare the next run early (warm start)")
+        set_help(self.warm_box,
+            "When ticked, the next job in the queue gets ready while the current one is still "
+            "running, so there is less waiting between runs. The setting is shared by the "
+            "whole lab.",
+            title="Prepare the next run early (warm start)")
         self.warm_box.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.warm_box.setStyleSheet(f"QCheckBox {{ color: {theme.FG}; padding: 4px 12px; }}")
         self.warm_box.clicked.connect(self.set_warm_ahead)
         action = QWidgetAction(menu)
         action.setDefaultWidget(self.warm_box)
         menu.addAction(action)
+        add_help_action(menu, HelpText(
+            "More switches for live control and the queue of runs.", title="⋯"))
         tool.setMenu(menu)
         self.more_button = tool
         return tool

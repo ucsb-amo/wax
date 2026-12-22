@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
 )
 
 from waxx.util.dashboard.restyle import set_style, set_tooltip
+from waxx.util.dashboard.whats_this import set_help
 from waxx.util.guis.precilaser.precilaser_gui_client import PrecilaserGuiClient
 
 
@@ -219,6 +220,11 @@ class PrecilaserControlGUI(QMainWindow):
             telem_wrap.addWidget(self.telemetry_panel)
             dashboard_layout.addWidget(telem_wrap)
             self.telem_wrap = telem_wrap
+            set_help(telem_wrap,
+                "Readings from inside the laser: light detectors (\"PD\"), temperatures in °C "
+                "(\"T\") and the current in each stage (\"ISET_RT\"). You need them only when "
+                "a warning light or the output looks wrong.",
+                title="Telemetry")
 
             log_wrap = CollapsibleGroupBox(
                 "Logs",
@@ -229,6 +235,10 @@ class PrecilaserControlGUI(QMainWindow):
             log_wrap.addWidget(log_box)
             dashboard_layout.addWidget(log_wrap, 1)
             self.log_wrap = log_wrap
+            set_help(log_wrap,
+                "Says whether a ramp is running and lists what the laser's program has done, "
+                "including errors. Open it to follow a ramp step by step.",
+                title="Logs")
         else:
             dashboard_layout.addWidget(self.telemetry_panel)
             dashboard_layout.addWidget(log_box, 1)
@@ -347,6 +357,11 @@ class PrecilaserControlGUI(QMainWindow):
         vertical space.  Mirrors the ALS "Power" group.
         """
         box = QGroupBox("Current")
+        set_help(box,
+            "The current driving the laser, added up over its three stages. To set it, click "
+            "\"Edit\", type a value and press Enter; the laser jumps there. Always type your "
+            "own value: the sum already in the box may be higher than you want.",
+            title="Current")
         layout = QVBoxLayout(box)
         layout.setContentsMargins(6, 2, 6, 3)
         layout.setSpacing(2)
@@ -416,14 +431,28 @@ class PrecilaserControlGUI(QMainWindow):
         seq_row = QHBoxLayout()
         seq_row.setSpacing(4)
         self.startup_button = QPushButton("Ramp On")
+        set_help(self.startup_button,
+            "The normal way to turn the laser on. It raises the current in small steps to the "
+            "value set under \"⚙\", then steadies the power. It starts right away, without "
+            "asking.",
+            title="Ramp On")
         self.startup_button.clicked.connect(self._start_startup)
         seq_row.addWidget(self.startup_button)
 
         self.shutdown_button = QPushButton("Ramp Off")
+        set_help(self.shutdown_button,
+            "The normal way to turn the laser off. It lowers the current to zero in small "
+            "steps, then switches the laser off. It starts right away, without asking, and the "
+            "light sheet goes away.",
+            title="Ramp Off")
         self.shutdown_button.clicked.connect(self._start_shutdown)
         seq_row.addWidget(self.shutdown_button)
 
         self.interrupt_button = QPushButton("Interrupt")
+        set_help(self.interrupt_button,
+            "Stops the ramp in progress. The current stays wherever it had got to, so follow "
+            "up with \"Ramp On\" or \"Ramp Off\". The button is there only during a ramp.",
+            title="Interrupt")
         self.interrupt_button.clicked.connect(self._interrupt_sequence)
         seq_row.addWidget(self.interrupt_button)
         self.interrupt_button.hide()
@@ -431,6 +460,10 @@ class PrecilaserControlGUI(QMainWindow):
         # Settings cog — opens a dialog to edit the server-side turn-on ramp
         # endpoint (Amps).  Sits inline with the startup/shutdown buttons.
         self.settings_button = QPushButton("⚙")
+        set_help(self.settings_button,
+            "Sets the current, in amps, that \"Ramp On\" goes up to. It is saved for everyone, "
+            "starting with the next ramp. The laser does not change now.",
+            title="⚙ (Settings)")
         self.settings_button.setToolTip("Settings (ramp-up endpoint)")
         self.settings_button.setFixedWidth(26)
         self.settings_button.clicked.connect(self._open_settings)
@@ -473,12 +506,26 @@ class PrecilaserControlGUI(QMainWindow):
 
         self.pd_ok_dot = StatusDot("PD", off_text="FAULT")
         self.temp_ok_dot = StatusDot("TEMP", off_text="FAULT")
+        for part in (self.pd_ok_dot, self.temp_ok_dot):
+            set_help(part,
+                "The laser's own warning lights: \"PD\" for its internal light detectors and "
+                "\"TEMP\" for its temperature. Clicking does nothing. If one says \"FAULT\", "
+                "find out why before you turn the laser on.",
+                title="PD / TEMP",
+                colors="Green OK, red FAULT, gray \"?\" unknown because the laser is not "
+                       "connected.")
         self.laser_enable_dot = StatusDot(
             "LASER",
             on_text="ON",
             off_text="OFF",
             tooltip="click to toggle the laser enable",
         )
+        set_help(self.laser_enable_dot,
+            "Shows whether the laser is switched on. Clicking switches the real laser right "
+            "away, without asking and without changing the current gently. Normally use \"Ramp "
+            "On\" and \"Ramp Off\" instead.",
+            title="LASER",
+            colors="Green ON, red OFF, gray \"?\" unknown because the laser is not connected.")
         self.laser_enable_dot.setEnabled(True)
         self.laser_enable_dot.setCursor(Qt.CursorShape.PointingHandCursor)
         self.laser_enable_dot.clicked.connect(self._toggle_laser_enable)
@@ -490,6 +537,12 @@ class PrecilaserControlGUI(QMainWindow):
             off_text="OFF",
             tooltip="click to toggle power stability",
         )
+        set_help(self.stability_dot,
+            "A feature of the laser that keeps its output power steady. Clicking turns it on "
+            "or off right away. You rarely need to: \"Ramp On\" turns it on for you and \"Ramp "
+            "Off\" turns it off.",
+            title="STAB",
+            colors="Blue ON, gray OFF, gray \"?\" unknown because the laser is not connected.")
         self.stability_dot.setEnabled(True)
         self.stability_dot.setCursor(Qt.CursorShape.PointingHandCursor)
         self.stability_dot.clicked.connect(self._toggle_stability_mode)

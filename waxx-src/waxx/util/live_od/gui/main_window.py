@@ -24,13 +24,14 @@ from waxx.util.live_od.live_od_broadcaster import LiveODBroadcaster
 from waxx.util.live_od.gui.live_scalar_plot_window import LiveScalarPlotWindow
 from waxx.util.live_od.gui.tool_windows import ToolLauncher
 from waxx.util.live_od.gui.fk_tof_window import FkTofWindow
-from waxx.util.live_od.gui.adjust_panel import AdjustPanel
-from waxx.util.live_od.gui.status_strip import StatusStrip
+from waxx.util.live_od.gui.adjust_panel import ADJUST_BUTTON_HELP, AdjustPanel
+from waxx.util.live_od.gui.status_strip import ABORT_HELP, StatusStrip
 from waxx.util.live_od.gui.hold_badge import HoldBadge
 from waxx.util.live_od.gui.run_again_button import RunAgainButton
 from waxx.util.live_od.log import get_logger, setup_logging, install_excepthooks, DEFAULT_LOG_DIR
 from waxx.util.live_od import console_guard
 from waxx.control.cameras import DummyCamera
+from waxx.util.dashboard.whats_this import enable_right_click_help, set_help
 
 logger = get_logger("window")
 
@@ -138,6 +139,12 @@ class LiveODWindow(QWidget):
                 "calls waxx.util.live_od.config.set_config first.")
 
         super().__init__()
+        enable_right_click_help(self)
+        set_help(self,
+            "liveOD takes the camera pictures of every run, saves the data, and shows you the "
+            "atoms after each shot. Camera runs cannot work without it. Closing it during a "
+            "run asks first, because that run's data would be incomplete.",
+            title="LiveOD Server")
 
         self.config = config
         self.server_talk = self.config.run_id_source
@@ -625,6 +632,7 @@ class LiveODWindow(QWidget):
         self._adjust_panel.value_changed_signal.connect(self._on_adjust_value_changed)
         self._adjust_panel.spec_updated_signal.connect(self._on_adjust_spec_updated)
         self._adjust_button = QPushButton("Adjust")
+        set_help(self._adjust_button, ADJUST_BUTTON_HELP)
         self._adjust_button.setMinimumHeight(40)
         self._adjust_button.setEnabled(False)
         self._adjust_button.clicked.connect(self._open_adjust_panel)
@@ -636,6 +644,7 @@ class LiveODWindow(QWidget):
         run is active were ever wrong, a disabled abort button would be the worst way
         to find out. (A remote viewer's RESET still reaches reset() unchanged.)"""
         self.abort_button = QPushButton('Abort')
+        set_help(self.abort_button, ABORT_HELP)
         self.abort_button.setToolTip(
             "Stop the run now and delete its data file; ignored while a run is being saved "
             "(it is complete then). No confirmation: it has to be fast.")

@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
 )
 
 from waxx.util.dashboard.embed_helpers import WidgetPanelBase, auto_cleanup_timers
+from waxx.util.dashboard.whats_this import set_help
 from waxx.util.guis.intensity_pid import intensity_pid_protocol as proto
 from waxx.util.guis.qt_upkeep import set_style_if_changed
 from waxx.util.guis.request_runner import RequestRunner
@@ -229,6 +230,12 @@ class IntensityPIDPanel(WidgetPanelBase):
         top = QHBoxLayout()
         top.setSpacing(4)
         self._pill = QLabel(self)
+        set_help(self._pill,
+            "Says whether the beam power is being kept steady.",
+            title="Loop state",
+            colors="Green ACTIVE: working. Amber HELD: corrections are frozen. Amber OVERRIDE: "
+                   "someone set the output by hand. Red NO DATA or NO LINK: no readings. Gray: "
+                   "connecting.")
         self._pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._pill.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         top.addWidget(self._pill, 0)
@@ -246,11 +253,27 @@ class IntensityPIDPanel(WidgetPanelBase):
             self._window_spin = spin
             top.addWidget(spin, 0)
         self._hold_btn = QPushButton("Hold", self)
+        set_help(self._hold_btn,
+            "Freezes the corrections for both beams, so their power is no longer kept steady. "
+            "The button becomes \"Release\", which starts the corrections again. It acts right "
+            "away, even during a run.",
+            title="Hold",
+            colors="Amber button while held.")
         self._hold_btn.clicked.connect(self._on_hold_clicked)
         self._clear_btn = QPushButton("Clear", self)
+        set_help(self._clear_btn,
+            "The corrections build up over time. This sets both back to zero, without asking, "
+            "and they build up again. The beam power can jump for a moment. Not available "
+            "while held.",
+            title="Clear")
         self._clear_btn.setToolTip("zero both integrators")
         self._clear_btn.clicked.connect(self._on_clear)
         self._settings_btn = QPushButton("Settings…", self)
+        set_help(self._settings_btn,
+            "Sets how strongly each beam's power is corrected, as two numbers called P and I. "
+            "It asks before sending. The server remembers them and sends them again if the "
+            "electronics restart.",
+            title="Settings…")
         self._settings_btn.setToolTip("P and I gains of both loops")
         self._settings_btn.clicked.connect(self._on_settings)
         for b in (self._hold_btn, self._clear_btn, self._settings_btn):
@@ -284,6 +307,12 @@ class IntensityPIDPanel(WidgetPanelBase):
                 lab.setToolTip("mean of the last 100 ms of status lines")
                 grid.addWidget(lab, loop, c)
                 self._cells[key] = lab
+                set_help(lab,
+                    "One row per beam. \"meas (V)\" is the light measured, as a voltage, and "
+                    "\"set\" is the target. \"meas − set\" should be near zero. \"out\" is the "
+                    "voltage sent to correct the beam.",
+                    title="meas (V) / set / meas − set / out",
+                    colors="Amber \"out\": set by hand, or as far as it can go.")
         grid.setColumnStretch(0, 0)
         for c in range(1, 5):
             grid.setColumnStretch(c, 1)
@@ -304,6 +333,13 @@ class IntensityPIDPanel(WidgetPanelBase):
             btn.setStyleSheet(_BTN_STYLE)
             btn.clicked.connect(lambda _c=False, n=loop: self._on_override_clicked(n))
             spin = QDoubleSpinBox(self)
+            for part in (btn, spin):
+                set_help(part,
+                    "Takes over one beam and sends the voltage in the box beside it instead of "
+                    "the automatic correction. It acts right away, and a new voltage changes "
+                    "the real beam. Click again to go back to automatic.",
+                    title="override: 80+ AOM / 150+ AOM",
+                    colors="Amber button reading \"ON\" while overridden.")
             spin.setRange(0.0, 9.9)
             spin.setDecimals(3)
             spin.setSingleStep(0.05)
@@ -526,6 +562,11 @@ class IntensityPIDPanel(WidgetPanelBase):
             self._plot_box.addWidget(QLabel("pyqtgraph not available"))
             return
         lay = pg.GraphicsLayoutWidget()
+        set_help(lay,
+            "A graph of both beams over the last seconds or minutes. Solid lines are the "
+            "measured light and dashed lines are the targets. The first beam uses the left "
+            "axis, the second the right.",
+            title="Plot")
         lay.setBackground("w")
         lay.setMinimumHeight(110)
         lay.ci.setContentsMargins(0, 2, 0, 0)

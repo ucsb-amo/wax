@@ -34,6 +34,7 @@ from PyQt6.QtWidgets import (
 
 from waxx.util.device_state.ready_bit import STATES  # (comm_server's; no discovery import)
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import set_help
 from waxx.util.guis.card_layout import FlowLayout
 
 HAZARD = "#ff5252"
@@ -174,6 +175,13 @@ class MonitorNotice(QFrame):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        set_help(self,
+            "This notice appears when your changes are not reaching the hardware, and says "
+            "why. \"Start\" turns live control on. If a run may be using the machine it asks "
+            "first, because starting would cut that run off.",
+            title="Start (in the notice beside the pill)",
+            colors="Red: the Monitor server does not answer. Blue: a run took over. Amber: "
+                   "live control is off.")
         self.setObjectName("monitor_notice")
         row = QHBoxLayout(self)
         row.setContentsMargins(8, 1, 3, 1)
@@ -242,13 +250,31 @@ class SummaryStrip(QWidget):
             self.banners[key] = banner
             box.addWidget(banner)
         self.banners["trust"].button.clicked.connect(self.trust_requested.emit)
+        set_help(self.banners["trust"],
+            "The values on screen may be wrong, for example after a run stopped early. \"Run "
+            "MOT Observe\" fixes this by setting the real hardware to atom-trapping settings, "
+            "coil on. \"Trust state…\" changes no hardware: it only declares the values "
+            "correct.",
+            title="The tabs may not match the hardware.",
+            colors="Red: the values may be wrong. Amber: \"Run MOT Observe\" is running.")
         self.banners["trust"].alt_button.clicked.connect(self.reset_requested.emit)
         self.banners["trust"].alt_button.setToolTip(
             "Run the monitor server's reset experiment: it sets the hardware itself, and "
             "its end state marks the state trusted.")
         self.banners["run"].button.clicked.connect(self.clear_fence_requested.emit)
+        set_help(self.banners["run"],
+            "A run started but never said it ended, so the controls stay locked. Click only if "
+            "you are sure that run is dead. If it is still going, anything you send can "
+            "disturb it.",
+            title="Run is dead, unlock controls…")
 
         self.hazard_row = QFrame()
+        set_help(self.hazard_row,
+            "The red strip lists devices that should not be left as they are, such as a coil "
+            "carrying current. \"Make safe…\" lets you tick which ones to put in a safe state. "
+            "That changes the real hardware.",
+            title="Make safe…",
+            colors="Red strip: something is unsafe to leave like this.")
         self.hazard_row.setObjectName("hazard_row")
         self.hazard_row.setStyleSheet(f"QFrame#hazard_row {{ background: #3a1818;"
                                       f" border: 1px solid {HAZARD}; border-radius: 5px; }}")

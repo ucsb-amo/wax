@@ -31,6 +31,7 @@ from PyQt6.QtWidgets import (
 )
 
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import set_help
 from waxx.util.dashboard.widgets import ElidedLabel
 
 
@@ -151,13 +152,31 @@ class _ServerRow:
         self.title.setStyleSheet(f"QLabel {{ color: {theme.FG_STRONG}; }}")
         self.title.setToolTip(f"{label} ({server_id})")
         self.state = QLabel("idle", parent)
+        for part in (self.led, self.title, self.state):
+            set_help(part,
+                "One server and its state. \"idle\" means stopped. \"crashed\" means it ended "
+                "with an error, and \"failed\" that it kept crashing. \"external\" means it "
+                "was started somewhere else. Hover to see a name that is cut off.",
+                title="Server row",
+                colors="Green: running or external. Yellow: starting or stopping. Red: crashed "
+                       "or failed. Gray: idle.")
         self.state.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.state.setStyleSheet(
             f"QLabel {{ color: {theme.FG_MUTED}; font-family: Consolas, monospace; font-size: 10px; }}"
         )
         self.toggle = _icon_button(parent)
+        set_help(self.toggle,
+            "\"▶\" starts a stopped server and \"■\" stops a running one. While it is stopped, "
+            "nobody can use its hardware. Only the Monitor server asks first. An \"external\" "
+            "server must be stopped where it was started.",
+            title="▶ / ■")
         self.toggle.clicked.connect(self._on_toggle)
         self.restart = _icon_button(parent)
+        set_help(self.restart,
+            "Stops the server and starts it again. This is often the first thing to try when a "
+            "panel stops updating. Nobody can use its hardware in the meantime. Only the "
+            "Monitor server asks first.",
+            title="↻")
         self.restart.setIcon(_glyph_icon("restart"))
         self.restart.setToolTip("Restart")
         self.restart.clicked.connect(self._on_restart)
@@ -217,6 +236,11 @@ class RunningServersPanel(QWidget):
     live process: ``confirm(panel, server_id, action) -> bool``.
     """
 
+    #: What the panel is, for its header's "?" (whats_this.py).
+    HELP = ("A server is a program that runs in the background and talks to one piece of "
+            "hardware or does one job. This lists the ones this dashboard looks after. Use it to "
+            "check that they run, and to restart one that is stuck.")
+
     def __init__(
         self,
         entries: Iterable[tuple[str, str, object]],
@@ -224,6 +248,7 @@ class RunningServersPanel(QWidget):
         columns: int = 1,  # kept for API compatibility; rows are single-column
         confirm: Optional[ConfirmFn] = None,
         parent: Optional[QWidget] = None,
+        server_help: Optional[dict[str, str]] = None,
     ):
         super().__init__(parent)
         outer = QVBoxLayout(self)
@@ -252,6 +277,8 @@ class RunningServersPanel(QWidget):
             grid.addWidget(row.toggle, r, 3)
             grid.addWidget(row.restart, r, 4)
             self._rows[sid] = row
+            if (server_help or {}).get(sid):          # the name explains that server
+                set_help(row.title, server_help[sid], title=label)
         grid.setColumnStretch(1, 1)
         grid.setRowStretch(len(self._rows), 1)
         if not self._rows:

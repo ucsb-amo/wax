@@ -46,6 +46,7 @@ from typing import Any, Callable
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QPushButton
 
+from waxx.util.dashboard.whats_this import set_help
 from waxx.util.device_state.run_queue_client import (
     NoRunQueue, RunQueueError, default_by, local_sha256)
 from waxx.util.guis.run_queue_panel import not_carried_over
@@ -137,6 +138,11 @@ class RunAgainButton(QPushButton):
     def __init__(self, parent=None, *, client=None, synchronous: bool = False,
                  log: Callable[[str, int], Any] | None = None, by: str | None = None):
         super().__init__(BUTTON_TEXT, parent)
+        set_help(self,
+            "Puts the last run from the queue back in as the very next job, without asking. It "
+            "uses the experiment file as it is now, including any changes since. If it is "
+            "grayed out, hover over it to see why.",
+            title="Run again next")
         self.client = client
         self._synchronous = bool(synchronous)
         self._log = log

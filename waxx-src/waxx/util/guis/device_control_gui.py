@@ -20,6 +20,7 @@ from waxx.util.comms_server.comm_client import MonitorClient
 from waxx.util.comms_server.comm_server import STATES
 from waxx.util.comms_server.state_broadcast import StateListener
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import HelpText, add_help_action, set_help
 from waxx.util.device_state.op_journal import describe_entry
 from waxx.util.guis.device_summary import (
     MakeSafeDialog, MonitorNotice, SummaryStrip, live_control_text, reset_title, run_in_use)
@@ -216,6 +217,13 @@ class DeviceWidget(QWidget):
     """Base class for device control widgets"""
     value_changed = pyqtSignal(str, str, dict)
 
+    DEFAULT_HELP = HelpText(
+        "\"default\" fills in this channel's standard values; press Enter to send them. After "
+        "you change a number, the button becomes \"undo\" and puts the old value back. While "
+        "instant apply is on, \"default\" sends right away.",
+        title="default / undo",
+        colors="Orange \"undo\": there is an unsent change.")
+
     def __init__(self, device_name: str, device_config: Dict[str, Any]):
         super().__init__()
         self.device_name = device_name
@@ -300,6 +308,12 @@ class DDSWidget(DeviceWidget):
                 dds_frame_obj=None,
                 step_size_controller=None):
         super().__init__(device_name, device_config)
+        set_help(self,
+            "Sets one radio-frequency source: its frequency, its strength, and whether it is "
+            "on. A number you type turns orange until you press Enter. Clicking \"On\" or "
+            "\"Off\" acts right away, and also sends any orange numbers.",
+            title="DDS card",
+            colors="Orange box: typed but not sent. Green button: on.")
         self.dds_frame_obj = dds_frame_obj
         self.step_size_controller = step_size_controller  # Reference to shared step size controls
         self.has_unsaved_changes = False
@@ -379,6 +393,11 @@ class DDSWidget(DeviceWidget):
         freq_layout = QHBoxLayout()
 
         self.freq_spinbox = QDoubleSpinBox()
+        set_help(self.freq_spinbox,
+            "Right-click a frequency box to choose its unit: MHz, or Γ where available. In Γ "
+            "the number says how far the laser is from the atoms' own frequency, measured in "
+            "widths of that atomic line. Only the display changes.",
+            title="Frequency unit menu")
         self.freq_spinbox.setSingleStep(0.1)
         self.freq_spinbox.setDecimals(4)
         self.freq_spinbox.setValue(self.device_config["frequency"] / 1e6)  # Convert Hz to MHz
@@ -405,6 +424,11 @@ class DDSWidget(DeviceWidget):
         amp_layout = QHBoxLayout()
 
         self.amp_spinbox = QDoubleSpinBox()
+        set_help(self.amp_spinbox,
+            "Right-click a strength box to choose which setting it shows. \"Amplitude\" is the "
+            "strength of the signal itself. \"Voltage\" is the voltage that sets the beam's "
+            "power. Choosing changes nothing on the hardware.",
+            title="Amplitude unit menu")
         self.amp_spinbox.setRange(0, 1)
         self.amp_spinbox.setDecimals(3)
         self.amp_spinbox.setSingleStep(0.005)
@@ -446,6 +470,7 @@ class DDSWidget(DeviceWidget):
         state_button_row.addWidget(self.state_button)
 
         self.default_button = QPushButton("default")
+        set_help(self.default_button, self.DEFAULT_HELP)
         self.default_button.clicked.connect(self.on_default_undo_clicked)
         self.default_button.setStyleSheet(f"background-color: {DEFAULT_BUTTON_COLOR}")
         state_button_row.addWidget(self.default_button)
@@ -491,6 +516,7 @@ class DDSWidget(DeviceWidget):
             act.setCheckable(True)
             act.setChecked(unit == self._freq_unit)
             actions[act] = unit
+        add_help_action(menu, self.freq_spinbox)
         chosen = menu.exec(global_pos)
         unit = actions.get(chosen)
         delete_later(menu)
@@ -506,6 +532,7 @@ class DDSWidget(DeviceWidget):
             act.setCheckable(True)
             act.setChecked(unit == self._amp_unit)
             actions[act] = unit
+        add_help_action(menu, self.amp_spinbox)
         chosen = menu.exec(global_pos)
         unit = actions.get(chosen)
         delete_later(menu)
@@ -822,6 +849,12 @@ class DACWidget(DeviceWidget):
                   step_size_controller=None,
                   dac_frame_obj=None):
         super().__init__(device_name, device_config)
+        set_help(self,
+            "Sets the voltage of one output. A number you type turns orange and is sent when "
+            "you press Enter; Esc cancels it. The name is shaded more strongly the further the "
+            "voltage is from zero.",
+            title="DAC card",
+            colors="Orange box: typed but not sent.")
         self.dac_frame_obj = dac_frame_obj
         self.step_size_controller = step_size_controller  # Reference to shared step size controls
         self.has_unsaved_changes = False
@@ -856,6 +889,7 @@ class DACWidget(DeviceWidget):
         voltage_layout.addWidget(self.voltage_spinbox)
 
         self.default_button = QPushButton("default")
+        set_help(self.default_button, self.DEFAULT_HELP)
         self.default_button.clicked.connect(self.on_default_undo_clicked)
         self.default_button.setStyleSheet(f"background-color: {DEFAULT_BUTTON_COLOR}")
         voltage_layout.addWidget(self.default_button)
@@ -1002,6 +1036,12 @@ class TTLWidget(DeviceWidget):
 
     def __init__(self, device_name: str, device_config: Dict[str, Any]):
         super().__init__(device_name, device_config)
+        set_help(self,
+            "Shows whether one on/off line is on. Clicking flips it on the real hardware right "
+            "away. Right-click and choose \"Pulse mode\" if you want each click to switch it "
+            "on only briefly.",
+            title="TTL \"On\" / \"Off\" button",
+            colors="Green: on. No color: off.")
         # --- pulse mode ---------------------------------------------------
         # When enabled, a left click sends "on", waits for the server ack,
         # holds for TTL_PULSE_HOLD_S, then sends "off" (see module constants).
@@ -1058,8 +1098,14 @@ class TTLWidget(DeviceWidget):
         toggle_action.setCheckable(True)
         toggle_action.setChecked(not self._pulse_mode)
         pulse_action = menu.addAction("Pulse mode")
+        set_help(pulse_action,
+            "One click switches this line on, then off again a fraction of a second later. Use "
+            "it to trigger something once. To get the normal button back, right-click and "
+            "choose \"On / Off button\".",
+            title="Pulse")
         pulse_action.setCheckable(True)
         pulse_action.setChecked(self._pulse_mode)
+        add_help_action(menu, self)
         chosen = menu.exec(self.state_button.mapToGlobal(pos))
         delete_later(menu)
         if chosen is pulse_action:
@@ -1760,6 +1806,10 @@ class DeviceStateGUI(QMainWindow):
         # Content is preserved when switching tabs; filtering is re-applied
         # whenever the text changes OR the active tab changes.
         self.search_bar = QLineEdit()
+        set_help(self.search_bar,
+            "Type part of a name to find it on the open tab. Channels that do not match fade. "
+            "On \"Composite\", cards that do not match are hidden. Ctrl+F jumps here.",
+            title="Search…")
         self.search_bar.setPlaceholderText("Search…")
         self.search_bar.setToolTip("Search channels (Ctrl+F)")
         self.search_bar.setClearButtonEnabled(True)
@@ -1773,8 +1823,22 @@ class DeviceStateGUI(QMainWindow):
 
         # Create tabs
         self.dds_tab = QWidget()
+        set_help(self.dds_tab,
+            "One card per DDS, a source of radio-frequency signal. Most of them drive devices "
+            "that switch, dim or shift the color of a laser beam. Type a frequency or strength "
+            "and press Enter to send it.",
+            title="DDS")
         self.dac_tab = QWidget()
+        set_help(self.dac_tab,
+            "One card per DAC, an output that holds a voltage you choose. Other equipment, "
+            "such as coil power supplies, follows that voltage. Type a voltage and press Enter "
+            "to send it.",
+            title="DAC")
         self.ttl_tab = QWidget()
+        set_help(self.ttl_tab,
+            "One button per TTL, a wire that is either on or off. They work things like "
+            "shutters and switches. Clicking a button changes the real hardware right away.",
+            title="TTL")
 
         self.tab_widget.addTab(self.dds_tab, "DDS")
         self.tab_widget.addTab(self.dac_tab, "DAC")
@@ -1954,6 +2018,11 @@ class DeviceStateGUI(QMainWindow):
             # page's, so an unscrolled Composite page (~1650 px tall) would set
             # the minimum height of the whole window and stretch every DDS card.
             composite_scroll = QScrollArea()
+            set_help(composite_scroll,
+                "One card per piece of the apparatus, such as a beam, a trap or a coil, which "
+                "may need several channels set together. Use these cards to switch a whole "
+                "piece correctly in one step.",
+                title="Composite")
             composite_scroll.setWidget(self.composite_panel)
             composite_scroll.setWidgetResizable(True)
             composite_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -2000,6 +2069,14 @@ class DeviceStateGUI(QMainWindow):
         row.setSpacing(8)
 
         self.status_pill = _ClickableLabel("Connecting to monitor server…")
+        set_help(self.status_pill,
+            "Live control is the program that sends your changes to the hardware between runs. "
+            "This shows whether it is on. When it is off, click to start it. Right-click to "
+            "start, restart or stop it.",
+            title="Live control status",
+            colors="Green: on. Blue: a run is using the machine, which is normal. Amber: "
+                   "starting or off. Dark red: the Monitor server does not answer. Gray: "
+                   "connecting.")
         pill_font = QFont()
         pill_font.setPointSize(11)
         pill_font.setBold(True)
@@ -2032,6 +2109,11 @@ class DeviceStateGUI(QMainWindow):
         # connections (the Composite tab's connection bar, placed here once
         # that tab is built) and the SLM.
         self.connected_devices = QFrame()
+        set_help(self.connected_devices,
+            "Buttons for three separate instruments: \"Tweezer AWG\", \"APD stage\" and "
+            "\"SLM\". The color shows each one's state. Click one to see more or to change "
+            "what it is doing.",
+            title="Connected devices")
         self.connected_devices.setObjectName("connected_devices")
         self.connected_devices.setStyleSheet(
             f"QFrame#connected_devices {{ background: {theme.BG_RAISED};"
@@ -2072,6 +2154,11 @@ class DeviceStateGUI(QMainWindow):
         # The changes log lives in its own pop-out window (see
         # ChangesLogWindow) instead of a strip under the grids.
         self.changes_button = QPushButton("Log")
+        set_help(self.changes_button,
+            "Opens a list of the device changes seen by this window. \"Server journal\" shows "
+            "what everyone did, from every computer. \"Clear\" only empties your list; nothing "
+            "on the hardware changes.",
+            title="Log")
         self.changes_button.setMaximumHeight(25)
         self.changes_button.clicked.connect(self.show_changes_log)
         self._refresh_changes_button()
@@ -2119,11 +2206,17 @@ class DeviceStateGUI(QMainWindow):
         stop.setEnabled(live)
         menu.addSeparator()
         regen = menu.addAction("Regenerate state file…")
+        set_help(regen,
+            "Sets every DDS, DAC and TTL channel back to the lab's standard values and throws "
+            "away changes made since. If live control is on, the real hardware changes too. It "
+            "asks first and keeps a backup.",
+            title="Regenerate state file…")
         regen.setObjectName("regenerate_state")
         allowed, why = self._regenerate_allowed()
         regen.setEnabled(allowed)
         if not allowed:
             menu.addAction(f"    not now: {why}").setEnabled(False)
+        add_help_action(menu, self.status_pill)
         return menu, {start: self.on_start_clicked, restart: self.on_restart_clicked,
                       stop: self.on_stop_clicked, regen: self._regenerate_state_file}
 
@@ -2811,6 +2904,12 @@ class DeviceStateGUI(QMainWindow):
     @staticmethod
     def _make_instant_apply_button(checked: bool) -> QPushButton:
         btn = QPushButton()
+        set_help(btn,
+            "Normally a number is sent when you press Enter. With instant apply on, every "
+            "change to a number box goes straight to the hardware, even while you are still "
+            "adjusting it. The button says what a click will do.",
+            title="turn on instant apply / turn off instant apply",
+            colors="Red: instant apply is on. Orange: it is off.")
         btn.setCheckable(True)
         btn.setMaximumHeight(20)
         btn.setChecked(checked)

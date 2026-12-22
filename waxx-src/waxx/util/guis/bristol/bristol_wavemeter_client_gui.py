@@ -33,6 +33,7 @@ from PyQt6.QtWidgets import (
 )
 
 from waxx.util.dashboard.restyle import set_style
+from waxx.util.dashboard.whats_this import set_help
 from waxx.util.guis.bristol.bristol_wavemeter_client import BristolWavemeterGuiClient
 from waxx.util.guis.bristol.bristol_wavemeter_server_gui import (
     DARK_STYLESHEET,
@@ -232,6 +233,13 @@ class BristolDetuningWidget(QWidget):
         top.addWidget(self._wm_lbl)
 
         self._status_lbl = QLabel("\u25cf")
+        for part in (self._wm_lbl, self._status_lbl):
+            set_help(part,
+                "The frequency the wavemeter reads right now, in THz. The dot next to it tells "
+                "you whether the reading is coming through.",
+                title="f (frequency and dot)",
+                colors="Green reading OK, orange server answers but the wavemeter has no "
+                       "reading, red server not reachable, gray starting.")
         self._status_lbl.setStyleSheet("color: #555555; font-size: 10px;")
         top.addWidget(self._status_lbl)
 
@@ -242,6 +250,11 @@ class BristolDetuningWidget(QWidget):
         top.addWidget(f0_lbl)
 
         self._f0_spin = QDoubleSpinBox()
+        for part in (f0_lbl, self._f0_spin):
+            set_help(part,
+                "The reference frequency that Δ is measured from. Changing it changes only "
+                "what you see here. It does not change the laser or what runs record.",
+                title="f₀")
         self._f0_spin.setDecimals(6)
         self._f0_spin.setRange(100.0, 1000.0)
         self._f0_spin.setValue(_F0_DEFAULT_THZ)
@@ -255,6 +268,10 @@ class BristolDetuningWidget(QWidget):
 
         # ── Row 2: detuning readout on its own line (large) ──────────
         self._det_lbl = QLabel("\u0394 = \u2014 GHz")
+        set_help(self._det_lbl,
+            "How far the laser is from the reference frequency f₀, in GHz, averaged over the "
+            "last readings. The number after ±, in MHz, says how much the readings jump around.",
+            title="Δ")
         self._det_lbl.setFont(QFont("Monospace", 13, QFont.Weight.Bold))
         self._det_lbl.setStyleSheet("color: #ff6464;")
         self._det_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -277,6 +294,11 @@ class BristolDetuningWidget(QWidget):
         plot_hdr.addWidget(self._plot_toggle)
         plot_hdr.addStretch(1)
         self._popout_btn = QToolButton()
+        for part in (self._plot_toggle, self._popout_btn):
+            set_help(part,
+                "\"Plot\" shows or hides a graph of Δ over time. \"⧉\" moves the graph into "
+                "its own window.",
+                title="Plot / ⧉")
         self._popout_btn.setText("⧉")
         self._popout_btn.setAutoRaise(True)
         self._popout_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -318,6 +340,11 @@ class BristolDetuningWidget(QWidget):
         self._n_spin.setFont(QFont("Monospace", 10))
         ctl_row.addWidget(self._n_spin)
         clear_btn = QPushButton("Clear")
+        for part in (n_lbl, self._n_spin, clear_btn):
+            set_help(part,
+                "N is how many of the latest readings are averaged to get Δ. \"Clear\" empties "
+                "the graph. The readings saved on disk stay.",
+                title="N and Clear")
         clear_btn.setFixedHeight(22)
         clear_btn.clicked.connect(self._clear)
         ctl_row.addWidget(clear_btn)

@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
 
 from waxx.util.dashboard import theme
 from waxx.util.dashboard.log_tail import LogTailView
+from waxx.util.dashboard.whats_this import set_help
 
 
 _LEVEL_RE = re.compile(r"\b(DEBUG|INFO|WARNING|ERROR|CRITICAL)\b")
@@ -69,6 +70,10 @@ class _QtLogHandler(QObject, logging.Handler):
 class LogPanel(QWidget):
     """Filterable tail of server output + dashboard log records."""
 
+    #: What the panel is, for its header's "?" (whats_this.py).
+    HELP = ("Messages from the servers and the dashboard, newest at the bottom. Look here when "
+            "something does not work or a server has crashed.")
+
     MAX_LINES = 5000
 
     def __init__(self, sources: list[str], parent: Optional[QWidget] = None):
@@ -100,6 +105,11 @@ class LogPanel(QWidget):
         bar.addWidget(self._level)
 
         self._search = QLineEdit(self)
+        for part in (self._source, self._level, self._search):
+            set_help(part,
+                "Shows only some of the messages. \"Source\" picks one server, \"Level\" can "
+                "leave only warnings and errors, and the box finds a word. Nothing is deleted.",
+                title="Source, Level, filter text…")
         self._search.setPlaceholderText("filter text…")
         self._search.setClearButtonEnabled(True)
         self._search.textChanged.connect(self._rerender)

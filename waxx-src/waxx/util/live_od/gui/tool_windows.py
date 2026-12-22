@@ -17,6 +17,8 @@ import tempfile
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QPushButton
 
+from waxx.util.dashboard.whats_this import set_help
+
 _EARLY_EXIT_CHECK_MS = 4000
 
 
@@ -34,6 +36,7 @@ class ToolLauncher:
             for tool in self._tools:
                 b = QPushButton(tool.label)
                 b.setToolTip(tool.tooltip or f"Open {tool.label} (its own window)")
+                set_help(b, tool.help, title=tool.label)
                 b.clicked.connect(lambda _c=False, t=tool: self.launch(t))
                 self._buttons.append(b)
         return list(self._buttons)

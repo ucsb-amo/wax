@@ -25,6 +25,7 @@ import pyqtgraph as pg
 from pyqtgraph.Qt import QtCore, QtGui, QtWidgets
 
 from waxx.util.dashboard.restyle import set_style
+from waxx.util.dashboard.whats_this import add_help_action, set_help
 from waxx.util.guis.HMR_magnetometer.hmr_magnetometer_client import HMRClient
 
 DEFAULT_SERVER_HOST = "localhost"
@@ -239,6 +240,10 @@ class MagnetometerGUI(QtWidgets.QMainWindow):
 
         # --- Time menu ---
         time_menu = menubar.addMenu("Time")
+        set_help(time_menu.menuAction(),
+            "\"Window (s)\" sets how many seconds the graphs show. \"Statistics (s)\" sets how "
+            "many seconds the average is taken over. Both change only your view.",
+            title="Time")
         self.window_spin = QtWidgets.QDoubleSpinBox()
         self.window_spin.setRange(0.1, 1e6)
         self.window_spin.setDecimals(2)
@@ -256,9 +261,15 @@ class MagnetometerGUI(QtWidgets.QMainWindow):
         self.stats_spin.setMaximumWidth(92)
         self.stats_spin.valueChanged.connect(self._on_stats_window_changed)
         _spin_action(time_menu, "Statistics (s):", self.stats_spin)
+        add_help_action(time_menu, time_menu.menuAction())
 
         # --- Run & Data menu ---
         run_menu = menubar.addMenu("Run && Data")
+        set_help(run_menu.menuAction(),
+            "\"Stop\" freezes your graphs and \"Start\" lets them run again. \"Clear\" empties "
+            "them. \"Save CSV\" saves recent readings to a file. \"Open Log…\" shows messages. "
+            "The sensor itself carries on.",
+            title="Run & Data")
         # toggle_button kept as the public handle but is now a QAction.
         # QAction supports setText() so existing call sites still work; the
         # only signal-name change is .clicked -> .triggered (handled here).
@@ -289,9 +300,15 @@ class MagnetometerGUI(QtWidgets.QMainWindow):
         self.latest_log_preview_label = QtWidgets.QLabel("last log: --")
         self.latest_log_preview_label.setStyleSheet("color: #6f7a87; font-size: 11px;")
         _label_action(run_menu, self.latest_log_preview_label)
+        add_help_action(run_menu, run_menu.menuAction())
 
         # --- Reference menu ---
         ref_menu = menubar.addMenu("Reference")
+        set_help(ref_menu.menuAction(),
+            "A reference is a saved field to compare with, drawn as dashed lines. \"Set\" "
+            "saves the present average, for everyone to load. \"Load…\" picks or deletes a "
+            "saved one. \"Clear\" takes the lines away.",
+            title="Reference")
         ref_set = QtGui.QAction("Set", self)
         ref_set.triggered.connect(self._set_reference)
         ref_menu.addAction(ref_set)
@@ -308,15 +325,25 @@ class MagnetometerGUI(QtWidgets.QMainWindow):
         self.reference_info_label = QtWidgets.QLabel("loaded reference: --")
         self.reference_info_label.setStyleSheet("color: #6f7a87; font-size: 11px;")
         _label_action(ref_menu, self.reference_info_label)
+        add_help_action(ref_menu, ref_menu.menuAction())
 
         # --- Serial menu ---
         serial_menu = menubar.addMenu("Serial")
+        set_help(serial_menu.menuAction(),
+            "Disconnects and reconnects the sensor's cable link. Try it if the readings have "
+            "stopped. Everyone's readings pause for a moment.",
+            title="Serial")
         restart_action = QtGui.QAction("⟳ Restart serial connection", self)
         restart_action.triggered.connect(self._restart_serial)
         serial_menu.addAction(restart_action)
+        add_help_action(serial_menu, serial_menu.menuAction())
 
         # --- Settings (top-level button) ---
         settings_action = QtGui.QAction("⚙ Settings…", self)
+        set_help(settings_action,
+            "Which computer this window gets its readings from, and how often. You normally "
+            "never need to change these.",
+            title="⚙ Settings…")
         settings_action.triggered.connect(self.open_settings_window)
         menubar.addAction(settings_action)
 
@@ -350,6 +377,11 @@ class MagnetometerGUI(QtWidgets.QMainWindow):
             rows.addLayout(row, stretch=1)
 
             card = QtWidgets.QGroupBox(ylabel.replace(" (G)", ""))
+            set_help(card,
+                "\"Value\" is the newest reading and \"Mean\" the recent average. \"σ\" says "
+                "how much the readings jump around. \"Δref\" is the difference from the saved "
+                "reference. A narrow panel leaves out \"Mean\" and \"σ\".",
+                title="Bx, By, Bz, |B|")
             card.setMinimumWidth(140)
             card.setMaximumWidth(READOUT_PANEL_WIDTH)
             card.setSizePolicy(

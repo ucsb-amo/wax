@@ -75,6 +75,7 @@ from PyQt6.QtWidgets import (
 # MonitorClient is imported where it is made (_OpSender._get_client).
 from waxx.util.device_state.ready_bit import STATES
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import add_help_action, set_help
 
 if TYPE_CHECKING:
     from waxx.util.comms_server.comm_client import MonitorClient
@@ -834,6 +835,13 @@ class _LampButton(QPushButton):
 
     def __init__(self, text: str = "", parent=None):
         super().__init__(parent)
+        set_help(self,
+            "One small button for each part of the device. The dot shows whether that part is "
+            "on, and the words say what a click does. Clicking changes the real hardware right "
+            "away.",
+            title="Buttons with a dot",
+            colors="Green or amber dot: on (amber needs care). Gray: off. Dim with \"?\": "
+                   "unknown.")
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._label = QLabel(text)
         self._label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -910,6 +918,13 @@ class CompositeCard(QFrame):
 
     def __init__(self, panel: "CompositePanel", device: cmp.CompositeDevice):
         super().__init__()
+        set_help(self,
+            "One piece of the apparatus, such as a beam or a coil. Click its title to open it, "
+            "set the values, then press a button such as \"Turn on\" to send them. The bottom "
+            "line says whether it worked.",
+            title="Device card",
+            colors="Left stripe: green on, amber partly on or needs a look, red should not be "
+                   "left like this.")
         self.panel = panel
         self.device = device
         self.setObjectName("composite_card")
@@ -978,6 +993,13 @@ class CompositeCard(QFrame):
         self.summary.setStyleSheet(f"color: {theme.FG_MUTED}; font-size: 11px;")
         head.addWidget(self.summary)
         self.state_pill = QPushButton("")
+        set_help(self.state_pill,
+            "Says what state this device is in. Clicking the word does nothing. The button "
+            "beside it does the next likely action, such as turning the device on or off, on "
+            "the real hardware.",
+            title="Card state",
+            colors="Green: on. Amber: partly on or needs a look. Red: should not be left like "
+                   "this. Gray: off or unknown.")
         self.state_pill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.state_pill.setStyleSheet(_state_pill_css("unknown"))
         self.state_pill.setEnabled(False)
@@ -1014,6 +1036,13 @@ class CompositeCard(QFrame):
                 w = _Lamp("", dashed=True)
                 chips.addWidget(w)
                 self.measured.append((m, w))
+                set_help(w,
+                    "A dashed box shows what an instrument really measures, such as the "
+                    "current in a coil. The other numbers on the card are only what was asked "
+                    "for. You can read these but not change them.",
+                    title="Measured values",
+                    colors="Red or amber border: the reading needs attention. Dim \"--\": no "
+                           "fresh reading.")
             body.addLayout(chips)
 
         self._form: QGridLayout | None = None
@@ -1141,6 +1170,13 @@ class CompositeCard(QFrame):
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setStyleSheet(_pill_button_css(theme.FG, theme.BORDER))
             line.addWidget(b)
+        for part in (self.watchdog_arm, self.watchdog_extend, self.watchdog_disarm):
+            set_help(part,
+                "A safety timer. After \"Auto turn-off\", the device is switched off when its "
+                "time runs out, even if every window is closed. You get a warning first: "
+                "\"Keep on\" starts the time again, \"Cancel auto turn-off\" stops the timer.",
+                title="Auto turn-off / Keep on / Cancel auto turn-off",
+                colors="Green text: counting down. Red: about to turn off.")
         self.watchdog_arm.setToolTip(
             f"The monitor server warns every GUI after {_fmt_s(self.device.max_on_s)} and, "
             f"{_fmt_s(WATCHDOG_GRACE_S)} later without 'Keep on', sends "
@@ -1159,6 +1195,11 @@ class CompositeCard(QFrame):
         d = self.device
         keys = [key for row in d.layout if isinstance(row, cmp.Menu) for key in row.ops]
         tool = QToolButton()
+        set_help(tool,
+            "More actions for this device, with the risky ones in red. These change real "
+            "hardware. The menu can also copy your last action as code for an experiment, "
+            "which changes nothing.",
+            title="⋯")
         tool.setText("⋯")
         tool.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         tool.setToolTip("More operations")
@@ -1202,12 +1243,19 @@ class CompositeCard(QFrame):
             item("Copy 'adopt as ExptParams default' diff", theme.FG_MUTED, False,
                  "The ExptParams lines these fields mirror, with the card's values, as a "
                  "diff on the clipboard. Nothing is written.", self.copy_adopt_diff)
+        add_help_action(menu, tool)
         tool.setMenu(menu)
         return tool
 
     def _op_button(self, key: str, main: bool = False, pill: bool = False) -> QPushButton:
         op = self.device.get_op(key)
         button = QPushButton(op.label)
+        set_help(button,
+            "Each button does one complete action on the real hardware, using the numbers on "
+            "the card. If a value is unusual or the action is risky, it asks first. "
+            "Right-click to copy the action as code for an experiment.",
+            title="Action buttons",
+            colors="Red text: an action that needs care.")
         button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         if pill:
             color = ERR_TEXT if op.danger else theme.FG
@@ -1242,6 +1290,7 @@ class CompositeCard(QFrame):
         menu = QMenu(button)
         action = menu.addAction("Copy as experiment code")
         action.triggered.connect(lambda: self.copy_as_code(key))
+        add_help_action(menu, button)
         menu.exec(button.mapToGlobal(pos))
         delete_later(menu)                   # parented to the button: one per click otherwise
 
@@ -1791,6 +1840,11 @@ class ScenesCard(QFrame):
 
     def __init__(self, panel: "CompositePanel", scenes):
         super().__init__()
+        set_help(self,
+            "A scene is a ready-made list of actions done one after another. \"Run\" asks "
+            "first, then changes the real hardware. \"Cancel scene\" stops after the step in "
+            "progress and then does the clean-up steps.",
+            title="Scenes")
         self.panel = panel
         self.scenes = tuple(scenes)
         self.setObjectName("composite_card")
@@ -1968,6 +2022,9 @@ class ConnectionBar(QFrame):
         pill = QPushButton(self.label(key))
         pill.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         pill.setCursor(Qt.CursorShape.PointingHandCursor)
+        definition = self._defs.get(key)
+        if definition is not None:
+            set_help(pill, definition.help, title=definition.label, colors=definition.help_colors)
         pill.clicked.connect(lambda _=False, k=key: self._clicked(k))
         self._pill_host.addWidget(pill)
         self._pills[key] = pill

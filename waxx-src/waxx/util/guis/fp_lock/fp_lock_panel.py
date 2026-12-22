@@ -37,6 +37,7 @@ from PyQt6.QtWidgets import (
 )
 
 from waxx.util.dashboard.embed_helpers import WidgetPanelBase, auto_cleanup_timers
+from waxx.util.dashboard.whats_this import set_help
 from waxx.util.guis.fp_lock import fp_lock_protocol as proto
 from waxx.util.guis.qt_upkeep import set_style_if_changed
 from waxx.util.guis.request_runner import RequestRunner
@@ -275,6 +276,13 @@ class FPLockPanel(WidgetPanelBase):
         top = QHBoxLayout()
         top.setSpacing(6)
         self._pill = QLabel(self)
+        set_help(self._pill,
+            "Says what the lock is doing. \"sep\" is the spacing between the two peaks now, "
+            "and \"setp\" is the spacing the lock aims for. When it is locked, the two should "
+            "be nearly equal.",
+            title="Lock state",
+            colors="Green LOCKED: working. Yellow HOLD: the correction is frozen. Gray LOCK "
+                   "OFF, or connecting. Red NO DATA or NO LINK: no readings.")
         self._pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._pill.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         top.addWidget(self._pill, 0)
@@ -300,6 +308,12 @@ class FPLockPanel(WidgetPanelBase):
         outer.addLayout(top)
 
         self._warn = QLabel("", self)
+        set_help(self._warn,
+            "A line appears here when the lock needs attention, for example when a peak is "
+            "near the edge of the scan or no readings arrive. No lines means nothing was found "
+            "wrong.",
+            title="Warnings",
+            colors="Red is an error, dark yellow a warning, gray is information.")
         self._warn.setWordWrap(True)
         self._warn.setTextFormat(Qt.TextFormat.RichText)
         self._warn.setStyleSheet("QLabel { font-size: 11px; }")
@@ -332,6 +346,13 @@ class FPLockPanel(WidgetPanelBase):
             grid.addWidget(name, r, 2 * c)
             grid.addWidget(val, r, 2 * c + 1)
             self._vals[key] = val
+            for part in (name, val):
+                set_help(part,
+                    "The lock's latest numbers. The useful ones are \"err\", how far it is "
+                    "from its target, and \"out\", the voltage sent to the laser to correct "
+                    "it. Hover over any name to see what it means.",
+                    title="err / out / int / per / pk1 / pk2 / h1 / h2",
+                    colors="Amber numbers are old, near the scan edge, or a large output.")
         for c in range(4):
             grid.setColumnStretch(2 * c + 1, 1)
         outer.addLayout(grid)
@@ -340,16 +361,38 @@ class FPLockPanel(WidgetPanelBase):
         buttons.setSpacing(2)
         buttons.setContentsMargins(0, 0, 0, 0)
         self._lock_btn = QPushButton("Lock …", self)
+        set_help(self._lock_btn,
+            "Shows whether the lock is on; clicking switches it, without asking. Turning it "
+            "off sets the correction to 0 V, so the laser's frequency moves. You cannot click "
+            "it while \"Override\" is on.",
+            title="Lock ON / Lock OFF",
+            colors="Green button when the lock is on.")
         self._lock_btn.clicked.connect(self._on_lock_clicked)
         self._reset_btn = QPushButton("Reset setp", self)
+        set_help(self._reset_btn,
+            "Makes the peak spacing measured right now the new target, so the lock holds the "
+            "laser where it is. It asks first. From then on, every run uses this new laser "
+            "frequency.",
+            title="Reset setp")
         self._reset_btn.setToolTip("setp = the separation the lock measures now (asks first)")
         self._reset_btn.clicked.connect(self._on_reset_setpoint)
         self._clear_btn = QPushButton("Clear int", self)
+        set_help(self._clear_btn,
+            "The lock builds up a correction over time. This sets that correction back to 0 V, "
+            "without asking. The laser's frequency can jump.",
+            title="Clear int")
         self._clear_btn.setToolTip("zero the integral and the output (0 V); the state is kept")
         self._clear_btn.clicked.connect(self._on_clear)
         self._override_btn = QPushButton("Override", self)
         self._override_btn.clicked.connect(self._on_override_clicked)
         self._ovolt_spin = QDoubleSpinBox(self)
+        for part in (self._override_btn, self._ovolt_spin):
+            set_help(part,
+                "Takes over from the lock and sends the laser the voltage in the box beside "
+                "it, without asking. While it is on, a new voltage moves the laser right away. "
+                "Click again to let the lock work.",
+                title="Override",
+                colors="Amber \"Override ON\" while forcing.")
         self._ovolt_spin.setRange(-OVOLT_MAX_V, OVOLT_MAX_V)
         self._ovolt_spin.setDecimals(3)
         self._ovolt_spin.setSingleStep(0.05)
@@ -364,9 +407,18 @@ class FPLockPanel(WidgetPanelBase):
         self._ovolt_timer.timeout.connect(self._send_ovolt)
         self._ovolt_spin.valueChanged.connect(lambda _v: self._ovolt_timer.start())
         self._settings_btn = QPushButton("Settings…", self)
+        set_help(self._settings_btn,
+            "Sets how strongly the lock corrects and how it finds the peaks. It asks before "
+            "sending. The electronics forget these settings when they lose power, so write "
+            "down good ones.",
+            title="Settings…")
         self._settings_btn.setToolTip("gains, window, peak finding")
         self._settings_btn.clicked.connect(self._on_settings)
         self._console_btn = QPushButton("Console", self)
+        set_help(self._console_btn,
+            "For experts: a box to type commands straight to the lock's electronics. A command "
+            "acts right away, without asking.",
+            title="Console")
         self._console_btn.setCheckable(True)
         self._console_btn.setToolTip("raw firmware commands")
         self._console_btn.toggled.connect(self._on_console_toggled)
@@ -581,6 +633,11 @@ class FPLockPanel(WidgetPanelBase):
             self._plot_box.addWidget(QLabel("pyqtgraph not available"))
             return
         lay = pg.GraphicsLayoutWidget()
+        set_help(lay,
+            "A graph of the lock over the last seconds or minutes. The drop-down chooses what "
+            "to plot, and the number beside it sets how many seconds you see.",
+            title="Plot",
+            colors="Shaded bands on the peaks view mark the edges of the scan.")
         lay.setBackground("w")
         lay.setMinimumHeight(80)
         lay.ci.setContentsMargins(0, 2, 2, 0)

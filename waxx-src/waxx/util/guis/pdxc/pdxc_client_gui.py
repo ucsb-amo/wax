@@ -44,6 +44,7 @@ from waxx.control.misc.pdxc import (
     POSITION_UNKNOWN,
     PDXC_Client,
 )
+from waxx.util.dashboard.whats_this import set_help
 
 FONTSIZE_PT = 10
 STARTUP_GRACE_S = 10.0
@@ -214,6 +215,10 @@ class PDXCClientWidget(QWidget):
         header.addStretch(1)
 
         self._btn_settings = QToolButton()
+        set_help(self._btn_settings,
+            "Sets how far the motor pushes the stage for each move. Change it only if the "
+            "stage no longer reaches its ends. It is saved right away, for everyone.",
+            title="⚙")
         self._btn_settings.setText("⚙")
         self._btn_settings.setToolTip("Stage settings")
         self._btn_settings.setAutoRaise(True)
@@ -230,6 +235,14 @@ class PDXCClientWidget(QWidget):
         root.addWidget(self._btn_in)
 
         self._btn_out = QPushButton(_LABELS[POSITION_OUT])
+        for part in (self._btn_in, self._btn_out):
+            set_help(part,
+                "Moves the real stage that way, right away. Do not click during someone's run, "
+                "because their light would go to the other detector. The green outline marks "
+                "the last move made.",
+                title="in / APD, out / Andor",
+                colors="Green outline: the last move. No outline: unknown. Text below: green "
+                       "ready or done, yellow moving, orange server not found, red error.")
         self._btn_out.setFont(btn_font)
         self._btn_out.setFixedHeight(26)
         self._btn_out.clicked.connect(lambda: self._start_move(POSITION_OUT))

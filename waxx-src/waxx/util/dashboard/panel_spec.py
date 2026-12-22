@@ -75,6 +75,10 @@ class PanelSpec:
         tab.  Default False: bodies are built when the panel first becomes
         visible.  Set True for in-process servers whose body *is* the
         server.
+    help / help_colors:
+        What the panel is, in two or three plain sentences for someone new to
+        the lab, and what its colours mean.  Shown by the "?" in the panel's
+        header.
     """
 
     id: str
@@ -88,6 +92,8 @@ class PanelSpec:
     icon: Optional[str] = None
     warm_imports: list[str] = field(default_factory=list)
     realize_eagerly: bool = False
+    help: str = ""
+    help_colors: str = ""
 
 
 @dataclass
@@ -135,6 +141,9 @@ class ServerSpec(PanelSpec):
         its own on this PC.
     hidden_panel:
         If True, no dock panel is created - only the supervisor runs.
+    server_help:
+        What this server does and what stopping it means, in plain words, for
+        "What is this?" in the header's Server menu.  Empty: a general text.
     requires_data_dir:
         If True (default), the supervisor refuses to spawn this server when
         the shared data directory is unreachable.
@@ -153,6 +162,7 @@ class ServerSpec(PanelSpec):
     stop_event: bool = False
     hidden_panel: bool = False
     requires_data_dir: bool = True
+    server_help: str = ""
 
 
 @dataclass

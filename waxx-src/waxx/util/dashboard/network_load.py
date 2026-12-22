@@ -21,6 +21,7 @@ from PyQt6.QtCore import QThread, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QMenu, QToolButton
 
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import set_help
 
 _LOG = logging.getLogger("waxx.dashboard.network")
 
@@ -164,6 +165,11 @@ class NetworkLoadButton(QToolButton):
 
     def __init__(self, ip: Optional[str], parent=None, link: Optional[LinkLoad] = None) -> None:
         super().__init__(parent)
+        set_help(self,
+            "How much data this computer is sending and receiving, compared with the most its "
+            "connection can carry. Click to see who is watching which camera.",
+            title="Lab network",
+            colors="Gray text: light use. Amber: over half of the link. Red: over 80 percent.")
         self.setAutoRaise(True)
         self._link = link if link is not None else LinkLoad(ip)
         self._query: Optional[_StreamQuery] = None

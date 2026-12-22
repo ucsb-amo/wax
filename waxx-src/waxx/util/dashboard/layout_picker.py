@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
 
 from waxx.util.dashboard import theme
 from waxx.util.dashboard.layout_store import DEFAULT_NAME, UNSAVED_LABEL
+from waxx.util.dashboard.whats_this import set_help
 
 
 def _paint_glyph(kind: str, color: str, size: int = 12) -> QPixmap:
@@ -165,6 +166,11 @@ class LayoutPicker(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        set_help(self,
+            "A layout is a saved arrangement of the panels. Pick one to use it. \"+\" saves "
+            "the present arrangement as a new one, and \"−\" deletes the chosen one. A dot "
+            "means you have moved things since.",
+            title="Layout")
         self.setObjectName("LayoutPicker")
         h = QHBoxLayout(self)
         h.setContentsMargins(6, 0, 6, 0)

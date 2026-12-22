@@ -27,6 +27,7 @@ from typing import Any, Callable
 
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QPushButton
+from waxx.util.dashboard.whats_this import set_help
 
 ACTIVE_CSS = "background-color: #e53935; color: white; font-weight: bold;"
 
@@ -125,6 +126,12 @@ class LiveODAbortButton(QPushButton):
     def __init__(self, parent=None, *, say: Callable[[str], None] | None = None,
                  client_factory: Callable[[], Any] | None = None, synchronous: bool = False):
         super().__init__("Abort", parent)
+        set_help(self,
+            "Stops the run in progress at its next shot and deletes its data file. It does not "
+            "ask first, and it works on anyone's run. AI agents' jobs and loops then wait "
+            "until someone presses \"Release hold\".",
+            title="Abort",
+            colors="Red: a run is using the machine.")
         self.setToolTip(TOOLTIP)
         self.setFixedWidth(56)          # turning red must not change the bar's width
         self._say = say

@@ -125,6 +125,7 @@ from PyQt6.QtWidgets import (
 )
 
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import HelpText, add_help_action, set_help
 from waxx.util.device_state.person_hold import LAPSE_CHOICES, describe as describe_hold
 from waxx.util.device_state.run_queue_client import (
     ENDED, IN_SLOT, SUCCEEDED, default_by, local_sha256)
@@ -165,6 +166,90 @@ _PILL_BG = {"on": theme.OK, "off": "#4d4d4d", "partial": "#8a6a12", "warn": "#8a
 _STATE_COLOR = {"queued": theme.FG, "launching": WARN_TEXT, "running": OK_TEXT,
                 "ending": WARN_TEXT, "saved": OK_TEXT, "done": OK_TEXT, "failed": ERR_TEXT,
                 "aborted": WARN_TEXT, "cancelled": theme.FG_MUTED, "skipped": theme.FG_MUTED}
+#: job state -> what it means, for the job menu's "What is this?"
+STATE_HELP = {
+    "queued": HelpText(
+        "The job is waiting its turn. It may also be waiting for a start time, for another job "
+        "to finish, or for a pause or hold to end. The hidden \"waiting\" column says which.",
+        title="queued",
+        colors="White text."),
+    "launching": HelpText(
+        "The job's program is starting up and will soon use the real machine.",
+        title="launching",
+        colors="Amber text."),
+    "running": HelpText(
+        "This job's experiment is running on the real machine now.",
+        title="running",
+        colors="Green text."),
+    "ending": HelpText(
+        "The job's program has finished. The queue is checking whether the data was saved.",
+        title="ending",
+        colors="Amber text."),
+    "saved": HelpText(
+        "The run finished and its data was saved.",
+        title="saved",
+        colors="Green text."),
+    "done": HelpText(
+        "The run finished. It was set not to save data, so there is no data file.",
+        title="done",
+        colors="Green text."),
+    "failed": HelpText(
+        "The job ended with a problem. Hover over the word for the reason, or open its log to "
+        "read the error.",
+        title="failed",
+        colors="Red text."),
+    "aborted": HelpText(
+        "The run was stopped before its end with the \"Abort\" button here or in liveOD. Its "
+        "data file is normally deleted.",
+        title="aborted",
+        colors="Amber text."),
+    "cancelled": HelpText(
+        "Someone called the job off from the queue. That covers a job removed before it "
+        "started, and one stopped with \"Abort run\" or \"Force kill\".",
+        title="cancelled",
+        colors="Gray text."),
+    "skipped": HelpText(
+        "The queue decided not to run this job. Usually its file was changed after it was "
+        "added to the queue, or a job it depended on did not succeed. Hover over the word for "
+        "the reason.",
+        title="skipped",
+        colors="Gray text."),
+}
+STATE_NOTES_HELP = HelpText(
+    "\"(paused)\": this job waits until someone unpauses it. \"(warming)\" and \"(ready)\": it "
+    "is getting ready early. \"(cancel asked)\" and \"(killed)\": someone stopped it. \"(no "
+    "file)\": it saved no data.",
+    title="Notes after a state")
+#: job menu entries -> what they do
+JOB_ACTION_HELP = {
+    "log": HelpText(
+        "Opens a window with everything the job has printed, updating while it runs. Use it to "
+        "follow a run or to find out why it failed.",
+        title="Show log"),
+    "again": HelpText(
+        "Adds the same experiment file to the queue as a new job, without asking. \"next\" "
+        "puts it ahead of all waiting jobs. It uses the file as it is now, including any "
+        "changes since.",
+        title="Run again / Run again next"),
+    "edit": HelpText(
+        "For waiting jobs only. \"Edit...\" changes a job's options, such as its label or "
+        "start time. \"Move\" changes its place in line. The queue is shared, so moving your "
+        "job can delay someone else's.",
+        title="Edit... / Move"),
+    "remove": HelpText(
+        "Takes waiting jobs out of the queue so they never run. It asks first. To stop a job "
+        "that is already running, use \"Abort run\".",
+        title="Remove from queue..."),
+    "abort": HelpText(
+        "Stops this job's run at its next shot and deletes its data file. It asks first. If "
+        "the run was not saving data, the menu says \"Abort run (no file)...\".",
+        title="Abort run (discards its data)..."),
+    "kill": HelpText(
+        "The last resort, for when \"Abort run\" does not work because something is frozen. "
+        "The program ends on the spot, so coils, beams and shutters stay however they were. It "
+        "asks first.",
+        title="Force kill (no cleanup)..."),
+}
 #: job state -> a subtle row tint (translucent, over the row's own base)
 ROW_TINT = {"saved": (95, 211, 141, 30), "done": (95, 211, 141, 30),
             "failed": (255, 107, 107, 36), "aborted": (255, 179, 71, 34),
@@ -1299,6 +1384,10 @@ class RunQueuePanel(QWidget):
         top.addWidget(self.counts)
         top.addSpacing(8)
         self.filter_combo = QComboBox()
+        set_help(self.filter_combo,
+            "Chooses which jobs you see: all of them, the last few finished ones plus "
+            "everything unfinished, or only the unfinished ones. It changes only your view.",
+            title="All / Last / Pending")
         self.filter_combo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.filter_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         for name in FILTERS:
@@ -1316,10 +1405,22 @@ class RunQueuePanel(QWidget):
         top.addWidget(self.last_spin)
         top.addSpacing(8)
         self.hold_button = _button("Hold...")
+        set_help(self.hold_button,
+            "\"Hold...\" tells everyone that a person is using the machine. AI agents' jobs "
+            "and loops wait until \"Release hold\"; people's own jobs still run. It asks for a "
+            "reason and for when the hold should end.",
+            title="Hold... / Release hold",
+            colors="Amber button and banner: a hold is on.")
         self.hold_button.clicked.connect(lambda _=False: self.toggle_hold())
         top.addWidget(self.hold_button)
         # Pause: agent jobs and all jobs, on one button's menu
         self.pause_button = _button("Pause")
+        set_help(self.pause_button,
+            "Keeps the queue from starting new jobs, for the whole lab. Choose all jobs, or "
+            "only the ones from AI agents. A run already going continues. Open the same menu "
+            "to resume.",
+            title="Pause",
+            colors="Amber \"Paused\": agents' jobs or all jobs are paused.")
         pause_menu = QMenu(self.pause_button)
         self.pause_buttons: dict[str, QPushButton] = {}
         for scope in ("agent", "all"):
@@ -1343,6 +1444,11 @@ class RunQueuePanel(QWidget):
 
         # banners: only while there is something to say
         self.alarm = QLabel("")
+        set_help(self.alarm,
+            "A job has been ready to start for over ten minutes, but nothing has started. The "
+            "text says what the queue thinks is in the way. Someone needs to look.",
+            title="RUN QUEUE ALARM",
+            colors="Red banner: the queue is stuck or needs attention.")
         self.alarm.setWordWrap(True)
         self.alarm.setStyleSheet(_banner_css("#c62828"))
         self.alarm.hide()
@@ -1363,6 +1469,13 @@ class RunQueuePanel(QWidget):
         self.model = JobTableModel(self)
         self.model.set_mode(self.filter, self.last_n)
         self.table = QTableView()
+        set_help(self.table,
+            "One job is one run of one experiment file. Double-click it to read what it "
+            "prints. Right-click for everything else, such as running it again or removing it. "
+            "Ctrl-click or Shift-click selects several.",
+            title="Job row",
+            colors="Row color: blue in progress, green finished, red failed, amber stopped by "
+                   "Abort, gray no data file.")
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -1392,6 +1505,10 @@ class RunQueuePanel(QWidget):
         header.sectionResized.connect(self._on_section_resized)
         header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         header.customContextMenuRequested.connect(self._header_menu)
+        set_help(header,
+            "Drag a column's title to move the column. Right-click for hidden columns, to save "
+            "this layout, or to refresh the list. It changes only your view.",
+            title="Column headers")
         header.setToolTip("Drag a header to move its column; right-click: columns, save them "
                           "as the default, follow new jobs, refresh")
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -2367,6 +2484,8 @@ class RunQueuePanel(QWidget):
             act.triggered.connect(lambda _=False: slot())
             target.addAction(act)
             acts[kind] = act
+            if kind in JOB_ACTION_HELP:
+                set_help(act, JOB_ACTION_HELP[kind])
             return act
 
         if job is None:
@@ -2428,6 +2547,7 @@ class RunQueuePanel(QWidget):
             if runs:
                 add(copy, "copy_runs", f"Run ids ({len(runs)})",
                     lambda: self.copy_text(" ".join(runs), f"{len(runs)} run ids"))
+        add_help_action(menu, STATE_HELP.get(state, self.table), more=(STATE_NOTES_HELP,))
         return menu, acts
 
     def _context_menu(self, pos) -> None:
@@ -2460,6 +2580,7 @@ class RunQueuePanel(QWidget):
         menu.addSeparator()
         menu.addAction(self.follow_button)
         menu.addAction("Refresh list", self.refresh_list)
+        add_help_action(menu, self.table.horizontalHeader())
         return menu
 
     def _header_menu(self, pos) -> None:

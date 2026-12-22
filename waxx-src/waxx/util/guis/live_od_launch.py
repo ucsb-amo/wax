@@ -36,6 +36,7 @@ from PyQt6.QtCore import QTimer, Qt, pyqtSignal
 from PyQt6.QtWidgets import QPushButton
 
 from waxx.util.dashboard import theme
+from waxx.util.dashboard.whats_this import set_help
 
 #: liveOD's beacon id (waxx.util.live_od.live_od_server).
 LIVE_OD_SERVER_ID = "live_od"
@@ -122,6 +123,11 @@ class LiveODButton(QPushButton):
                  say: Callable[[str], None] | None = None, by: str = "",
                  clock: Callable[[], float] = time.monotonic, parent=None):
         super().__init__("Start liveOD", parent)
+        set_help(self,
+            "Starts liveOD, the program that takes the camera pictures and saves the data of "
+            "each run. The button is there only when liveOD is not running and this computer "
+            "is allowed to start it.",
+            title="Start liveOD")
         self.bat = str(bat)
         self._start = start or start_bat
         self._probe = probe or beacon_probe

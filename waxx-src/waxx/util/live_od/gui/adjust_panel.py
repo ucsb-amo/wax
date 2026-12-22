@@ -44,6 +44,8 @@ from PyQt6.QtWidgets import (
 )
 
 from waxa.units import format_si, mult_for, unit_for_param, unit_options
+from waxx.util.dashboard.whats_this import (
+    HelpText, add_help_action, enable_right_click_help, set_help)
 from waxx.util.live_od.adjust_rules import adjust_range_error, lock_reason_text
 
 _SCI_RE = re.compile(r'^-?[0-9]*\.?[0-9]*([eE][+-]?[0-9]*)?$')
@@ -248,6 +250,12 @@ class AdjustParamRow(QWidget):
 
     def __init__(self, spec: dict, parent=None, unit=None):
         super().__init__(parent)
+        set_help(self,
+            "One value of the experiment. Type a new one and press Enter. \"↺\" goes back to "
+            "the starting value, and \"⚙\" sets the allowed range and step. The tick box only "
+            "chooses what \"Copy params\" copies.",
+            title="Adjust row",
+            colors="Orange name: changed from the starting value. Gray name: locked.")
         self.spec = dict(spec)
         self.key  = spec['key']
         self._is_int = spec.get('dtype') == 'int'
@@ -461,6 +469,7 @@ class AdjustParamRow(QWidget):
         menu.addSeparator()
         prefix_action = menu.addAction("Copy assignment prefix")
         line_action   = menu.addAction("Copy assignment line")
+        add_help_action(menu, self)
         chosen = menu.exec(self.mapToGlobal(pos))
         if chosen is edit_action:
             self.edit_spec()
@@ -564,6 +573,13 @@ class AdjustParamRow(QWidget):
         return True
 
 
+#: the liveOD windows' button that opens the panel
+ADJUST_BUTTON_HELP = HelpText(
+    "Opens a list of the values you may change while this experiment is running. The number "
+    "says how many there are. It is grayed out when the experiment offers none.",
+    title="Adjust")
+
+
 class AdjustPanel(QWidget):
     """Panel with one AdjustParamRow per adjustable parameter.
 
@@ -576,6 +592,12 @@ class AdjustPanel(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        enable_right_click_help(self)
+        set_help(self,
+            "Changes values of the experiment while it is running, so the next shots use them. "
+            "This changes what the real hardware does. When the run is saving data you can "
+            "only look.",
+            title="Adjust Parameters")
         self._rows: dict[str, AdjustParamRow] = {}
         self._checked_state: dict[str, bool] = {}
         self._unit_choice: dict[str, str] = {}

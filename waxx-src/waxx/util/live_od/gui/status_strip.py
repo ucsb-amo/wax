@@ -34,6 +34,7 @@ from PyQt6.QtCore import Qt, QSize, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont, QFontMetrics, QPainter
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QSizePolicy, QWidget
 
+from waxx.util.dashboard.whats_this import HelpText, set_help
 from waxx.util.live_od.gui import theme
 
 # state -> (pill text, background colour). The pill is a fixed width: keep these short.
@@ -118,6 +119,15 @@ class ElidedLabel(QLabel):
         painter.drawText(self.rect(), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), shown)
 
 
+#: the Abort button beside the strip, in both liveOD windows
+ABORT_HELP = HelpText(
+    "Stops the run at its next shot, without asking, and deletes its data file. AI agents' "
+    "jobs and loops then wait until someone releases the hold. It does nothing while a run is "
+    "being saved.",
+    title="Abort",
+    colors="Red while a run is on.")
+
+
 class StatusStrip(QWidget):
     title_changed = pyqtSignal(str)     # short text for the window title
 
@@ -148,11 +158,24 @@ class StatusStrip(QWidget):
         bold.setBold(True)
 
         self.pill = QLabel()
+        set_help(self.pill,
+            "Says what the current or latest run is doing. Hover over it for more detail.",
+            title="Run status",
+            colors="Gray Idle. Purple Camera… or Old grab…: waiting for the camera. Green "
+                   "Running. Blue Saving. Dark green Saved, or Done (nothing to save). Amber "
+                   "Incomplete: saved, but part of the run is missing; the log says what. "
+                   "Orange Aborting or Aborted. Dark orange No reply: the experiment has not "
+                   "answered an Abort. Yellow Stalled: no new shot for a while. Red Exited or "
+                   "Error: something went wrong.")
         self.pill.setFont(bold)
         self.pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.pill.setFixedWidth(PILL_WIDTH)
 
         self.run_label = ElidedLabel(min_width=90)
+        set_help(self.run_label,
+            "The number and name of the current run, or the number the next run will get. "
+            "\"NOT SAVING\" in red means this run's data will not be kept.",
+            title="Run number and name")
         self.run_label.setFont(bold)
 
         self._save_data = True
@@ -168,6 +191,11 @@ class StatusStrip(QWidget):
 
         # Δt and ETA are what gets looked at during a run: big bold numbers
         self.timing_label = QLabel()
+        for part in (self.progress, self.timing_label):
+            set_help(part,
+                "The bar shows how many shots are done out of the total. \"Δt\" is how long "
+                "the last shot took, and \"ETA\" is the time of day the run should finish.",
+                title="Progress, Δt and ETA")
         self.timing_label.setTextFormat(Qt.TextFormat.RichText)
         self.timing_label.setFixedWidth(TIMING_WIDTH)
 

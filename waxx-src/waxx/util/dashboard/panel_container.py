@@ -29,6 +29,7 @@ from waxx.util.dashboard import theme
 from waxx.util.dashboard.embed_helpers import lint_panel
 from waxx.util.dashboard.panel_header import PanelHeaderBar
 from waxx.util.dashboard.placeholder_body import PlaceholderBody
+from waxx.util.dashboard.whats_this import enable_right_click_help, set_help
 from waxx.util.dashboard.widgets import ErrorBodyWidget
 
 # Body factories and the dashboard's background import warmer take turns.
@@ -159,6 +160,7 @@ class _PanelDockBase(QDockWidget):
         body_layout.setSpacing(0)
         self._placeholder = PlaceholderBody("Initializing", parent=self._body_slot)
         body_layout.addWidget(self._placeholder)
+        enable_right_click_help(self._body_slot)
         self.setWidget(self._body_slot)
 
         self._header = PanelHeaderBar(
@@ -227,6 +229,14 @@ class _PanelDockBase(QDockWidget):
 
     def header(self) -> PanelHeaderBar:
         return self._header
+
+    def set_help(self, text: str, colors: str = "", server: str = "") -> None:
+        """What this panel is: shown by the header's "?", and for anything in
+        the panel that has no text of its own.  *server*: what its server
+        does, for the header's Server menu."""
+        self._header.set_server_help(server)
+        self._header.set_help(text, colors)
+        set_help(self._body_slot, text, title=self.label, colors=colors)
 
     # ------------------------------------------------------------------
     # Focus accent
