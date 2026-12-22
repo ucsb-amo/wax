@@ -115,6 +115,31 @@ def load_autostart_set(host_ip: Optional[str]) -> set[str]:
     return set(table.get(host_ip, []) + default)
 
 
+def load_server_home(server_id: str, host_ip: Optional[str]) -> str:
+    """The name of the PC *server_id* belongs to, or "" if it may run on this one.
+
+    ``<hosts_module>.SERVER_HOME`` maps a server id to the lab IP of its PC
+    (not listed: any PC may run it) and ``PC_NAMES`` maps that IP to the PC's
+    name.  When this PC's lab IP is unknown (*host_ip* None), it is recognised
+    by its hostname instead, so a network fault never locks a server's own PC
+    out of starting it.
+    """
+    if not _HOSTS_MODULE:
+        return ""
+    try:
+        mod = importlib.import_module(_HOSTS_MODULE)
+    except Exception as exc:
+        _LOG.warning("hosts module %s not importable: %r", _HOSTS_MODULE, exc)
+        return ""
+    home_ip = (getattr(mod, "SERVER_HOME", {}) or {}).get(server_id)
+    if not home_ip or home_ip == host_ip:
+        return ""
+    name = (getattr(mod, "PC_NAMES", {}) or {}).get(home_ip, home_ip)
+    if not host_ip and hostname().lower() == name.lower():
+        return ""
+    return name
+
+
 def load_layout_overrides(host_ip: Optional[str], kind: Optional[str] = None) -> dict:
     """Return the per-panel layout dict for this host: ``{panel_id: {...}}``.
 
@@ -188,6 +213,7 @@ __all__ = [
     "resolve_host_ip",
     "hostname",
     "load_autostart_set",
+    "load_server_home",
     "load_layout_overrides",
     "load_auto_layout_hints",
     "load_auto_layout_stacks",

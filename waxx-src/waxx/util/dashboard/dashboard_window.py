@@ -1650,9 +1650,15 @@ class DashboardMainWindow(QMainWindow):
             sup = self._supervisors[sid]
             state_name = getattr(getattr(sup, "state", None), "name", "?")
             label = self._supervisor_labels.get(sid, sid)
-            sub = menu.addMenu(f"{_DOT.get(state_name, chr(0x26AA))}  {label}  —  {state_name.lower()}")
+            home = getattr(sup, "home_pc", "")         # another PC's server: not started here
+            said = state_name.lower()
+            dot = _DOT.get(state_name, chr(0x26AA))
+            if home and state_name in ("IDLE", "EXTERNAL"):
+                up = state_name == "EXTERNAL"
+                said, dot = (f"on {home}", _DOT["RUNNING"]) if up else (f"off ({home})", dot)
+            sub = menu.addMenu(f"{dot}  {label}  —  {said}")
             start = QAction("Start", self)
-            start.setEnabled(state_name in ("IDLE", "CRASHED", "EXTERNAL"))
+            start.setEnabled(not home and state_name in ("IDLE", "CRASHED", "EXTERNAL"))
             start.triggered.connect(lambda _c=False, s=sup: s.reset_and_start() if getattr(s, "state", None) == SupervisorState.CRASHED else s.start())
             sub.addAction(start)
             stop = QAction("Stop", self)
@@ -1660,10 +1666,10 @@ class DashboardMainWindow(QMainWindow):
             stop.triggered.connect(lambda _c=False, s=sup, i=sid: self._server_menu_action(i, s, "stop"))
             sub.addAction(stop)
             restart = QAction("Restart", self)
-            restart.setEnabled(state_name in ("RUNNING", "CRASHED", "IDLE"))
+            restart.setEnabled(not home and state_name in ("RUNNING", "CRASHED", "IDLE"))
             restart.triggered.connect(lambda _c=False, s=sup, i=sid: self._server_menu_action(i, s, "restart"))
             sub.addAction(restart)
-            if state_name == "FAILED":
+            if state_name == "FAILED" and not home:
                 reset = QAction("Reset failure and start", self)
                 reset.triggered.connect(lambda _c=False, s=sup: s.reset_and_start())
                 sub.addAction(reset)

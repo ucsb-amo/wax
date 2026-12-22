@@ -204,6 +204,7 @@ class ServerSupervisor(QObject):
         record_dir: Optional[str] = None,
         stop_event: bool = False,
         log_path: Optional[str] = None,
+        home_pc: str = "",
         parent: Optional[QObject] = None,
     ):
         super().__init__(parent)
@@ -230,6 +231,9 @@ class ServerSupervisor(QObject):
         # (its shutdown request) and, with log_path, a log file of its own.
         self.stop_event = bool(stop_event)
         self.log_path = log_path
+        # The PC this server belongs to, when that is not this one ("": it may
+        # run here).  Then it is only watched: never started or restarted here.
+        self.home_pc = str(home_pc or "")
         self._stop_event_name: Optional[str] = None
         if self.stop_event:
             self.shutdown_request = self._signal_stop_event
@@ -262,6 +266,8 @@ class ServerSupervisor(QObject):
         self._external_timer.setInterval(self.EXTERNAL_RECHECK_MS)
         self._external_timer.timeout.connect(self._recheck_external)
         self._precheck_finished.connect(self._on_precheck_finished)
+        if self.home_pc:
+            self._external_timer.start()      # see it come up on its own PC
 
     # ------------------------------------------------------------------
     # Public API
@@ -325,8 +331,13 @@ class ServerSupervisor(QObject):
         return ""
 
     def _recheck_external(self) -> None:
+        if self.home_pc and self._state in (SupervisorState.IDLE, SupervisorState.CRASHED,
+                                            SupervisorState.FAILED):
+            self.check_external()
+            return
         if self._state != SupervisorState.EXTERNAL:
-            self._external_timer.stop()
+            if not self.home_pc:
+                self._external_timer.stop()
             return
         if not self._external_evidence():
             _LOG.info("%s: the external instance is gone (no beacon for %.1f s), back to IDLE",
@@ -417,6 +428,8 @@ class ServerSupervisor(QObject):
         """
         if self.is_alive() or self._precheck_in_flight:
             return
+        if self._refused_elsewhere():
+            return
         if self.take_back():
             return
         if self._state == SupervisorState.EXTERNAL:
@@ -443,6 +456,13 @@ class ServerSupervisor(QObject):
         QThreadPool.globalInstance().start(
             _PrecheckTask(self._precheck_data_dir, self._precheck_finished.emit)
         )
+
+    def _refused_elsewhere(self) -> bool:
+        """True, with the reason logged, when this server belongs to another PC."""
+        if not self.home_pc:
+            return False
+        _LOG.warning("%s: runs on %s; start or restart it there", self.server_id, self.home_pc)
+        return True
 
     def _precheck_data_dir(self) -> tuple[bool, str]:
         """Worker-thread body: (ok, message).  Never raises."""
@@ -602,6 +622,8 @@ class ServerSupervisor(QObject):
         never race a still-running instance or leave two copies contending
         for the same port / COM device.
         """
+        if self._refused_elsewhere():
+            return
         self._restart_pending = False
         if self.is_alive():
             self.stop(blocking=True)
@@ -864,7 +886,7 @@ class ServerSupervisor(QObject):
             return
         _LOG.debug("%s: state %s -> %s", self.server_id, self._state.name, new.name)
         self._state = new
-        if new == SupervisorState.EXTERNAL:
+        if new == SupervisorState.EXTERNAL or self.home_pc:
             self._external_timer.start()
         else:
             self._external_timer.stop()

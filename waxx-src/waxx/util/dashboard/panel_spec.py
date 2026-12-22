@@ -133,6 +133,9 @@ class ServerSpec(PanelSpec):
         The server calls ``beacon.supervised.attach``: the supervisor stops it
         through a Windows event instead of a kill, and gives it a log file of
         its own on this PC.
+    away_body_factory:
+        Panel body used instead of ``body_factory`` on a PC the server does
+        not belong to (e.g. a view-only one).  None: the same body everywhere.
     hidden_panel:
         If True, no dock panel is created - only the supervisor runs.
     requires_data_dir:
@@ -151,6 +154,7 @@ class ServerSpec(PanelSpec):
     graceful_stop_timeout_s: float = 1.5
     restart_on_crash: bool = False
     stop_event: bool = False
+    away_body_factory: Optional[Callable[[], Any]] = None
     hidden_panel: bool = False
     requires_data_dir: bool = True
 

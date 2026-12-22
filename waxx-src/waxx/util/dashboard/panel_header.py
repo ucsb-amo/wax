@@ -153,6 +153,7 @@ class PanelHeaderBar(QWidget):
         self._conn_status = "disconnected"
         self._conn_detail = ""
         self._conn_seen = False
+        self._home_pc = ""
         if is_server:
             layout.addSpacing(6)
             self._pill = _ServerPill(self)
@@ -220,9 +221,26 @@ class PanelHeaderBar(QWidget):
         self._popout_btn.setVisible(popout)
         self._close_btn.setVisible(close)
 
+    def set_home_pc(self, name: str) -> None:
+        """The server belongs to the PC *name*, not this one: Start and Restart
+        are off here, and the pill says where it runs."""
+        self._home_pc = str(name or "")
+        if self._pill is not None and self._home_pc:
+            note = QAction(f"Runs on {self._home_pc}: start or stop it there", self._pill.menu_)
+            note.setEnabled(False)
+            self._pill.menu_.insertAction(self._start_btn, note)
+        self.set_state(self._supervisor_state)
+
     def set_state(self, state: SupervisorState) -> None:
         """Supervisor state: colours the pill's dot and enables the menu entries."""
         self._supervisor_state = state
+        if self._home_pc and self._start_btn is not None:
+            self._start_btn.setEnabled(False)
+            self._restart_btn.setEnabled(False)
+            # only one left over from before could be running on this PC
+            self._stop_btn.setEnabled(state in (SupervisorState.RUNNING, SupervisorState.STARTING))
+            self._refresh_pill()
+            return
         if self._start_btn is not None:
             self._start_btn.setEnabled(state in (SupervisorState.IDLE, SupervisorState.CRASHED,
                                                  SupervisorState.FAILED, SupervisorState.EXTERNAL))
@@ -262,6 +280,13 @@ class PanelHeaderBar(QWidget):
                 color = theme.WARN
             elif self._conn_status not in ("connected", "disconnected"):
                 color = theme.ERR
+        if self._home_pc and self._supervisor_state in (SupervisorState.EXTERNAL,
+                                                        SupervisorState.IDLE):
+            up = self._supervisor_state == SupervisorState.EXTERNAL
+            self._pill.set_dot(theme.OK if up else theme.OFF)
+            self._pill.setToolTip(f"Running on {self._home_pc}" if up else
+                                  f"Not running on {self._home_pc}, or this PC cannot hear it")
+            return
         self._pill.set_dot(color)
         sup = getattr(self._supervisor_state, "name", str(self._supervisor_state)).title()
         self._pill.setToolTip(

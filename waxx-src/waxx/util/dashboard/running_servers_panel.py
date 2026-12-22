@@ -144,6 +144,7 @@ class _ServerRow:
         self._panel = panel if panel is not None else parent  # dialog parent for confirm
         self._confirm = confirm
         self._name = "UNKNOWN"
+        self._home_pc = str(getattr(supervisor, "home_pc", "") or "")   # "": may run here
         self.led = QLabel("●", parent)
         self.led.setFixedWidth(14)
         # Cut when the panel is narrow, so that the buttons stay in view.
@@ -183,6 +184,26 @@ class _ServerRow:
         self.toggle.setToolTip(_TIPS.get(name, name.lower()))
         self.toggle.setEnabled(has_sup and name in _START_STATES + _STOP_STATES)
         self.restart.setEnabled(has_sup and name in _RESTART_STATES)
+        if self._home_pc:
+            self._show_elsewhere(name)
+
+    def _show_elsewhere(self, name: str) -> None:
+        """A server of another PC: say where it runs; nothing to press here."""
+        self.restart.setEnabled(False)
+        self.restart.setToolTip(f"Runs on {self._home_pc}: restart it there")
+        if name not in ("EXTERNAL",) + _START_STATES:
+            return                       # one left over from before runs here: it can be stopped
+        up = name == "EXTERNAL"
+        color = theme.OK if up else theme.OFF
+        self.led.setStyleSheet(f"QLabel {{ color: {color}; font-size: 14px; }}")
+        self.state.setText(f"on {self._home_pc}" if up else f"off ({self._home_pc})")
+        self.state.setToolTip(f"Running on {self._home_pc}" if up else
+                              f"Not running on {self._home_pc}, or this PC cannot hear it")
+        self.state.setStyleSheet(
+            f"QLabel {{ color: {color}; font-family: Consolas, monospace; font-size: 10px; }}"
+        )
+        self.toggle.setEnabled(False)
+        self.toggle.setToolTip(f"Runs on {self._home_pc}: start or stop it there")
 
     def _confirmed(self, action: str) -> bool:
         if self._confirm is None or self._name not in _STOP_STATES:
