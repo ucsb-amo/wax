@@ -20,9 +20,18 @@ recipe that reproduces the high-field one, in ``kamo.imaging.cross_sections``
 (since 2026-09-18). Only the policy lives here: which value a shot gets. The
 ``SIGMA_*`` names are aliases kept for existing code.
 
-SIGMA_HF_M2 = kamo ``K39_D2_CLOSED_HIGH_FIELD_M2``
-    Closed sigma- D2 line at the high-field imaging point. Used for any current
+SIGMA_HF_M2 = HF_VOIGT_FACTOR * kamo ``K39_D2_CLOSED_HIGH_FIELD_M2``
+    Closed sigma- D2 line at the high-field imaging point, times the Voigt-geometry
+    factor 1/2 (since 2026-12-21, see HF_VOIGT_FACTOR). Used for any current
     above the threshold (the value moves by 5e-6 per gauss).
+HF_VOIGT_FACTOR
+    1/2. At high field the probe propagates perpendicular to the quantization
+    axis (Voigt geometry), so only the sigma- part of its polarization drives the
+    closed line: the effective cross section is half the closed-line value and
+    atom numbers are twice what the bare 3 lambda^2 / 2 pi gives. Applied here,
+    explicitly, by the user's decision of 2026-12-21; the kamo constant stays the
+    bare atomic value. Atom numbers from high-field runs analysed before this
+    date used the bare value (2x lower).
 SIGMA_LF_M2 = kamo ``K39_LEGACY_LAMBDA_SQUARED_M2``
     Placeholder, not a physical cross section (it is lambda^2, 2.09x the
     closed-line value); hence the 'low-field-uncalibrated' tag. Kept so the
@@ -65,7 +74,12 @@ except ImportError:
     K39_LEGACY_LAMBDA_SQUARED_M2 = 5.878324268151581e-13
     K39_LEGACY_D1_M2 = 2.8316243e-13
 
-SIGMA_HF_M2 = K39_D2_CLOSED_HIGH_FIELD_M2   # closed sigma- D2 line at 520.583 G
+# Voigt geometry at high field: the probe k is perpendicular to B, so half its
+# power is in the polarization that drives the closed sigma- line. Effective cross
+# section = 1/2 x the closed-line value (user decision 2026-12-21). Kept explicit:
+# the kamo constant is the bare atomic number, the geometry factor lives here.
+HF_VOIGT_FACTOR = 0.5
+SIGMA_HF_M2 = HF_VOIGT_FACTOR * K39_D2_CLOSED_HIGH_FIELD_M2   # closed sigma- D2 line at 520.583 G, x 1/2 (Voigt)
 SIGMA_LF_M2 = K39_LEGACY_LAMBDA_SQUARED_M2  # legacy "0-field" placeholder (= lambda_D2^2); uncalibrated
 SIGMA_LEGACY_D1_M2 = K39_LEGACY_D1_M2       # the pre-2026-09-16 constant, not used
 SIGMA_FALLBACK_M2 = SIGMA_HF_M2  # no recorded current: assume high field, as before
