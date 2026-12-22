@@ -654,6 +654,9 @@ class AdjustPanel(QWidget):
         self._scroll = scroll
         self.setMinimumWidth(320)
         self.setWindowTitle("Adjust Parameters")
+        self._has_saved_geometry = False
+        self._been_shown = False
+        self._auto_size = None      # the size _size_to_rows gave it; None: not yet
         self._restore_geometry()
         self._update_empty_state()
 
@@ -753,15 +756,45 @@ class AdjustPanel(QWidget):
             return
         if geometry:
             try:
-                self.restoreGeometry(geometry)
+                self._has_saved_geometry = bool(self.restoreGeometry(geometry))
             except Exception:
                 pass
 
+    def _size_to_rows(self):
+        """With no remembered size: wide enough for whole rows (the reset button is
+        at their right end) and tall enough for the rows, within the screen."""
+        if self._has_saved_geometry or (self._auto_size is not None
+                                        and self.size() != self._auto_size):
+            return                  # the size is the user's
+        rows = [r for r in self._rows.values()]
+        if not rows:
+            return
+        margins = self.layout().contentsMargins()
+        width = (max(r.minimumSizeHint().width() for r in rows) + margins.left() + margins.right()
+                 + self._scroll.verticalScrollBar().sizeHint().width() + 4)
+        others = self.layout().minimumSize().height() - self._scroll.minimumSizeHint().height()
+        spacing = self._row_layout.spacing()
+        height = others + sum(r.sizeHint().height() + spacing for r in rows) + 8
+        limit = 700
+        if self.screen() is not None:
+            limit = min(limit, int(0.8 * self.screen().availableGeometry().height()))
+        self.resize(max(width, self.minimumWidth()), max(200, min(height, limit)))
+        self._auto_size = self.size()
+
+    def showEvent(self, event):
+        if not event.spontaneous():
+            self._size_to_rows()
+            self._been_shown = True
+        super().showEvent(event)
+
     def closeEvent(self, event):
-        try:
-            _settings().setValue("adjust/geometry", self.saveGeometry())
-        except Exception:
-            pass
+        # a panel nobody opened (liveOD closes it with itself) has no size to keep,
+        # and one still at the size it gave itself goes on following its rows
+        if self._been_shown and (self._has_saved_geometry or self.size() != self._auto_size):
+            try:
+                _settings().setValue("adjust/geometry", self.saveGeometry())
+            except Exception:
+                pass
         super().closeEvent(event)
 
     # ------------------------------------------------------------------

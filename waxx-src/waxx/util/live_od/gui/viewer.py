@@ -288,6 +288,7 @@ class LiveODViewer(QWidget):
         self.top_splitter.setCollapsible(0, False)     # the log is never dragged shut
         self._log_open_height = 70      # the log's splitter share before it was collapsed
         self.output_window.collapsed_changed.connect(self._on_log_collapsed)
+        self.output_window.collapsed_height_changed.connect(self._fit_collapsed_log)
 
         layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 0)
@@ -688,7 +689,10 @@ class LiveODViewer(QWidget):
             return
         self._syncing_image_views = True
         try:
-            src_range = source_view.getView().viewRange()
+            # the range that was asked for, not the one on screen: each view widens
+            # the latter to keep its aspect ratio, and passing that on would make
+            # the frames smaller with every resize
+            src_range = source_view.getView().targetRange()
             for v in (self.img_atoms_view, self.img_light_view, self.img_dark_view):
                 if v is not source_view:
                     v.getView().setRange(xRange=src_range[0], yRange=src_range[1], padding=0)
@@ -806,11 +810,11 @@ class LiveODViewer(QWidget):
             self._save_od_levels()
 
     def auto_od_levels(self):
-        """0 to the 99.9th percentile of the OD in the crop region."""
+        """0 to the 99.9th percentile of the OD in the ROI, else of the part on screen."""
         od = self._displayed_od
         if od is None:
             return
-        x0, x1, y0, y1 = self.get_crop_bounds(od.shape)
+        x0, x1, y0, y1 = self._region_on_screen(od.shape)
         region = od[y0:y1, x0:x1]
         region = region[np.isfinite(region)]
         if region.size == 0:
@@ -1055,7 +1059,7 @@ class LiveODViewer(QWidget):
                 else:
                     img = self._frames.get(slot)
                     levels = self._first_image_minmax.get(self._raw_levels_key(slot))
-                x_range, y_range = view.getView().viewRange()
+                x_range, y_range = view.getView().targetRange()     # as in _sync_image_views
                 if img is None:
                     view.clear()
                 else:
@@ -1090,7 +1094,8 @@ class LiveODViewer(QWidget):
 
     def get_crop_bounds(self, od_shape):
         """(x0, x1, y0, y1): the pixels that atom number, profiles and fits are
-        taken over -- the drawn ROI if there is one, else what the OD plot shows.
+        taken over -- the drawn ROI if there is one, else the whole image. Zoom and
+        the window's shape never change it.
         The Analyzer crops with this too, so both always mean the same region."""
         h, w = od_shape[0], od_shape[1]
         rect = self.get_od_roi_rect()
@@ -1099,7 +1104,15 @@ class LiveODViewer(QWidget):
             y0, y1 = max(0, int(round(rect[1]))), min(h, int(round(rect[3])))
             if x1 > x0 and y1 > y0:
                 return x0, x1, y0, y1
-            # drawn rect is degenerate or off the image: fall through to the view
+            # drawn rect is degenerate or off the image: fall through to the image
+        return 0, w, 0, h
+
+    def _region_on_screen(self, od_shape):
+        """(x0, x1, y0, y1): the drawn ROI if there is one, else the part of the image
+        that the OD plot shows. For the colour scale only, never for the numbers."""
+        if self.get_od_roi_rect() is not None:
+            return self.get_crop_bounds(od_shape)
+        h, w = od_shape[0], od_shape[1]
         x_range, y_range = self.get_od_view_range()
         x0, x1 = max(0, int(round(x_range[0]))), min(w, int(round(x_range[1])))
         y0, y1 = max(0, int(round(y_range[0]))), min(h, int(round(y_range[1])))
@@ -1639,6 +1652,14 @@ class LiveODViewer(QWidget):
         target = min(target, max(total - 1, 1))
         self.top_splitter.setSizes([target, total - target])
 
+    def _fit_collapsed_log(self):
+        """The collapsed log's height changed (an error came up or was dismissed):
+        give it exactly that."""
+        total = sum(self.top_splitter.sizes())
+        target = self.output_window.maximumHeight()
+        if self.output_window.is_collapsed() and total > target:
+            self.top_splitter.setSizes([target, total - target])
+
     def _on_pause_toggled(self, paused):
         if paused:
             if self._history_pos is None and self._history:
@@ -1826,8 +1847,8 @@ class LiveODViewer(QWidget):
         self.roi_button.blockSignals(True)
         self.roi_button.setChecked(self._roi_item is not None)
         self.roi_button.blockSignals(False)
-        tip = ("Integration region for atom number, profiles and fits. Off: the visible part "
-               "of the image is used. Remembered per camera.")
+        tip = ("Integration region for atom number, profiles and fits. Off: the whole "
+               "image is used, however far you zoom in. Remembered per camera.")
         rect = self.get_od_roi_rect()
         if rect is not None:
             x1, y1, x2, y2 = rect
@@ -1905,6 +1926,10 @@ class LiveODViewer(QWidget):
                     checkbox.setChecked(str(value).lower() in ("true", "1"))
             self.output_window.set_collapsed(
                 str(settings.value("viewer/log_collapsed", "false")).lower() in ("true", "1"))
+            # after the collapse, which notes the height it finds
+            height = settings.value("viewer/log_open_height")
+            if height is not None and int(height) > 0:
+                self._log_open_height = int(height)
             value = settings.value("viewer/auto_roi_shots")
             if value is not None:
                 self.auto_roi_spinner.setValue(int(value))
@@ -1925,6 +1950,9 @@ class LiveODViewer(QWidget):
         settings.setValue("viewer/um_axes", self.um_checkbox.isChecked())
         settings.setValue("viewer/auto_roi_shots", self.auto_roi_spinner.value())
         settings.setValue("viewer/log_collapsed", self.output_window.is_collapsed())
+        settings.setValue("viewer/log_open_height",
+                          self._log_open_height if self.output_window.is_collapsed()
+                          else self.top_splitter.sizes()[0])
 
     def open_settings_dialog(self):
         """OD scale limits and the theme. Applied on OK; stored if the window

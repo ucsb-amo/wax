@@ -1482,7 +1482,7 @@ class LiveODWindow(QWidget):
                 return
             if srv.exited_run_pending():
                 srv.close_exited_run_now("Reset pressed")
-                self.msg("Reset: the run's experiment has exited; closing the run "
+                self.msg("Abort: the run's experiment has exited; closing the run "
                          "(its file is kept).", logging.WARNING)
                 return
             # the run's process is gone (pid on this machine, ended): the run is
@@ -1498,7 +1498,7 @@ class LiveODWindow(QWidget):
                 self.msg(kept + ".", logging.WARNING)
                 return
             if srv.abort_again():
-                self.msg("Reset pressed again: the Abort has no answer from the experiment; "
+                self.msg("Abort pressed again: there is no answer from the experiment; "
                          "closing the aborted run now.", logging.WARNING)
                 return
         # Guard against duplicate calls (e.g. local button + remote reset_signal

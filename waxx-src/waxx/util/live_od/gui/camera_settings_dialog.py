@@ -47,6 +47,7 @@ from beacon.camera.schema import (ANDOR_LIVE_EM_GAIN_CAP, NEVER_PERSIST, categor
                                   get_category)
 from beacon.camera.viewer.settings_bar import SettingsForm, format_value
 
+from waxx.util.live_od.gui import theme
 from waxx.util.live_od.gui.camera_control import PERSIST_FILL, RUN_PHASES, camera_entries
 
 FOOTER_TEXT = ("Live settings. A run applies camera_params in full; with Persist on (red) the "
@@ -56,6 +57,7 @@ NEVER_SHOWN = ("frame_transfer",)
 #: keys a live apply takes that are not settings
 CONTROL_KEYS = ("em_gain_unlocked",)
 PERSIST_MARK = "◆ "
+REASON_COLOUR = {True: "#64b5f6", False: "#1f5fa8"}     # why the fields are locked; by dark theme
 READBACK_WORDS = {"hw": "read from the camera", "driver_cache": "driver's record",
                   "commanded": "as commanded (no readback)"}
 RUN_COLUMNS = ("Setting", "camera_params (request)", "Persisted", "Applied", "Readback")
@@ -229,6 +231,7 @@ class CameraSettingsDialog(QDialog):
                                        "border-radius: 8px; padding: 1px 8px; }")
         self.reload_chip.clicked.connect(self.reload_stale)
         self.reload_chip.hide()
+        self._message_level = "error"
         self.message = QLabel("")
         self.message.setWordWrap(True)
         self.message.hide()
@@ -243,6 +246,10 @@ class CameraSettingsDialog(QDialog):
         root.addWidget(self.reload_chip, 0, Qt.AlignmentFlag.AlignLeft)
         root.addWidget(self.message)
         root.addWidget(self.footer)
+
+        self._run_tab_sized = False
+        self.tabs.currentChanged.connect(self._fit_run_tab)
+        theme.notifier().changed.connect(self._restyle)
 
         if not self.describe.get("ok", False):
             self.show_message(f"{self.key}: {self.describe.get('error', 'no settings from the host')}")
@@ -304,7 +311,7 @@ class CameraSettingsDialog(QDialog):
         if not changed:
             return
         self.persist_reason.setText(reason)
-        self.persist_reason.setStyleSheet("color: #64b5f6;")
+        self.persist_reason.setStyleSheet(f"color: {REASON_COLOUR[theme.is_dark()]};")
         self.persist_reason.setVisible(locked)
         self.persist_box.setEnabled(not locked)
         self.unlock_box.setEnabled(not locked)
@@ -586,10 +593,44 @@ class CameraSettingsDialog(QDialog):
         self._show_chip()
 
     def show_message(self, text: str, level: str = "error") -> None:
-        colours = {"error": "#ff7070", "warn": "#e0c050", "info": "#a0a6cc"}
+        self._message_level = level
         self.message.setText(text or "")
-        self.message.setStyleSheet(f"color: {colours.get(level, colours['info'])};")
+        self._restyle()
         self.message.setVisible(bool(text))
+
+    def _restyle(self, *_):
+        """The colours this window sets itself, for the current theme."""
+        names = {"error": "error", "warn": "warning"}
+        self.message.setStyleSheet(
+            f"color: {theme.color(names.get(self._message_level, 'muted'))};")
+        self.persist_reason.setStyleSheet(f"color: {REASON_COLOUR[theme.is_dark()]};")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fit_run_tab()
+
+    def _fit_run_tab(self, *_):
+        """The first time the Run tab is up: make the window large enough for its
+        whole table, Readback column included, within the screen. Never smaller,
+        and only once, so a size the user gives it stays."""
+        if (self._run_tab_sized or not self.isVisible()
+                or self.tabs.currentIndex() != self.run_tab_index
+                or not self.run_table.rowCount()):
+            return
+        self._run_tab_sized = True
+        self.layout().activate()
+        table = self.run_table
+        table.resizeColumnsToContents()
+        frame = 2 * table.frameWidth() + 4
+        more_w = (table.horizontalHeader().length() + frame - table.width()
+                  + table.verticalScrollBar().sizeHint().width())   # it may need one on a low screen
+        more_h = (table.verticalHeader().length() + table.horizontalHeader().height()
+                  + frame - table.height())
+        width, height = self.width() + max(0, more_w), self.height() + max(0, more_h)
+        if self.screen() is not None:
+            room = self.screen().availableGeometry()
+            width, height = min(width, room.width() - 20), min(height, int(0.8 * room.height()))
+        self.resize(max(width, self.width()), max(height, self.height()))
 
     # ------------------------------------------------------------------
     # Persist

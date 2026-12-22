@@ -287,12 +287,11 @@ class Analyzer(QThread):
 
     def crop_od_to_view_range(self, od):
         """
-        Crop the OD array to the drawn ROI rect (if set) or the current view range.
+        Crop the OD array to the drawn ROI rect (if set), else keep the whole image.
 
         If the viewer has an active drawn rectangle (set via "Set ROI" button), that
-        rectangle is used as the crop region.  Otherwise falls back to the OD plot's
-        current zoom/pan view range so that zooming in still narrows the atom-number
-        integration region.
+        rectangle is used as the crop region.  Otherwise the whole image is used:
+        zooming in does not change the atom number.
 
         Args:
             od (numpy.ndarray): The OD array to crop
@@ -304,8 +303,8 @@ class Analyzer(QThread):
             return od, slice(None), slice(None)
 
         try:
-            # The viewer owns the rule (ROI rect, else view range), so the profiles
-            # it redraws on pan/zoom are sums over the region analysed here.
+            # The viewer owns the rule (ROI rect, else the whole image), so the profiles
+            # it draws are sums over the region analysed here.
             x_min, x_max, y_min, y_max = self.viewer.get_crop_bounds(od.shape)
             y_slice = slice(y_min, y_max)
             x_slice = slice(x_min, x_max)

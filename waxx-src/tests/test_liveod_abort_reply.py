@@ -427,7 +427,7 @@ class _Srv:
         return self.saving
 
     def reset_ignored_text(self):
-        return "Reset ignored: run 85600 is being saved (it is complete)"
+        return "Abort ignored: run 85600 is being saved (it is complete)"
 
     def exited_run_pending(self):
         return self.exited
@@ -481,7 +481,7 @@ def test_a_reset_during_a_save_shows_on_the_status_strip_every_press(app):
     from waxx.util.live_od.gui.status_strip import StatusStrip
     win = _Win(_Srv(saving=True))
     win.status_strip = StatusStrip()
-    text = "Reset ignored: run 85600 is being saved (it is complete)"
+    text = "Abort ignored: run 85600 is being saved (it is complete)"
     for press in range(2):
         LiveODWindow.reset(win)
         assert win.status_strip.notice() == text
@@ -537,7 +537,7 @@ def test_the_remote_viewer_shows_an_ignored_reset_every_press(app):
     from waxx.util.live_od.gui.remote_viewer_window import RemoteViewerWindow
     win = _Remote()
     reply = {"ok": True, "ignored": True, "saving": True, "run_id": 85600,
-             "message": "Reset ignored: run 85600 is being saved (it is complete)"}
+             "message": "Abort ignored: run 85600 is being saved (it is complete)"}
     for _ in range(2):
         RemoteViewerWindow._show_reply(win, "Reset", reply)
     texts = [r[1] for r in win.viewer_window.output_window._records]
