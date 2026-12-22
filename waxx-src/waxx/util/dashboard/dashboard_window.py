@@ -327,6 +327,8 @@ class DashboardMainWindow(QMainWindow):
 
     #: Delay between two body realizations at startup (ms).
     REALIZE_STAGGER_MS = 30
+    #: From the end of the startup layout restore to the autostart (ms).
+    AUTOSTART_SETTLE_MS = 500
 
     #: A remote close handed from the control thread to the GUI thread.
     _remote_close_posted = pyqtSignal(object)
@@ -453,6 +455,7 @@ class DashboardMainWindow(QMainWindow):
         self._realize_total = 0
         self._realize_done = 0
         self._startup_realization = True
+        self._autostart_waiting = False      # due, but the layout is not up yet
         self._warmer: Optional[_ImportWarmer] = None
 
         self._build_status_bar()
@@ -662,8 +665,28 @@ class DashboardMainWindow(QMainWindow):
         The delay lets the discovery registry collect a beacon round
         (servers advertise every 0.5 s) so an instance somebody launched by
         hand is detected and marked EXTERNAL instead of being double-started.
+
+        Never before the startup layout restore is over: Qt can abort the
+        process inside it, which would leave the servers behind.
         """
-        QTimer.singleShot(int(delay_ms), self._do_autostart)
+        QTimer.singleShot(int(delay_ms), self._autostart_when_ready)
+
+    def _autostart_when_ready(self) -> None:
+        if self._startup_realization:
+            self._autostart_waiting = True
+        else:
+            self._startup_servers()
+
+    def _startup_servers(self) -> None:
+        """Take back what a dead dashboard left running, then autostart."""
+        if self._closing_now:
+            return
+        for sid, sup in self._supervisors.items():
+            try:
+                sup.take_back()
+            except Exception:
+                _LOG.exception("take_back() failed for %s", sid)
+        self._do_autostart()
 
     def _do_autostart(self) -> None:
         for sid in self._autostart_ids:
@@ -1758,6 +1781,9 @@ class DashboardMainWindow(QMainWindow):
         _LOG.warning("Discarding saved layout (%s); starting with the default layout", reason)
         for which in self._WORKING_KEYS:
             self._settings.remove(self._layout_key(which))
+        # The crash marker belongs to the layout dropped here: left set, it
+        # would have the next launch drop the next layout too.
+        self._settings.remove(self._layout_key("restore_pending"))
         self._settings.sync()
         self._last_loaded_layout = None
         self._layouts.active = DEFAULT_NAME
@@ -2263,6 +2289,15 @@ class DashboardMainWindow(QMainWindow):
             QTimer.singleShot(0, self._realize_next)
 
     def _finish_startup_realization(self) -> None:
+        try:
+            self._restore_after_realization()
+        finally:
+            self._startup_realization = False
+            if self._autostart_waiting:
+                self._autostart_waiting = False
+                QTimer.singleShot(self.AUTOSTART_SETTLE_MS, self._startup_servers)
+
+    def _restore_after_realization(self) -> None:
         self._startup_realization = False
         # The initial restoreState() ran before bodies existed; realizing
         # them resizes docks.  Re-apply the snapshot once so the saved

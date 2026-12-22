@@ -10,6 +10,10 @@ Wraps :class:`QProcess` with:
 * external-instance detection through the discovery beacon registry so a
   dashboard never double-starts a server somebody launched from a ``.bat``
   (panel enters EXTERNAL)
+* leftovers of a dashboard that crashed or was killed are taken back: each
+  server's pid and creation time are kept on disk (:mod:`server_records`), and
+  a live one whose dashboard is gone is followed, stopped and restarted like
+  one started here.  Only its stdout is lost (the pipe died with its dashboard)
 * the shared-data-dir precheck runs on a worker thread so a slow or
   unmapped network share can never freeze the GUI
 * always-drained stdout/stderr (a UI that pauses must never block the child)
@@ -24,6 +28,7 @@ from __future__ import annotations
 
 import enum
 import logging
+import os
 import socket
 import sys
 import threading
@@ -66,6 +71,7 @@ from waxx.util.supervise import (  # noqa: E402
     kill_pid_tree as _kill_pid_tree,
     kill_pid_trees as _kill_pid_trees,
 )
+from waxx.util.dashboard import server_records  # noqa: E402
 
 
 class SupervisorState(enum.Enum):
@@ -177,6 +183,9 @@ class ServerSupervisor(QObject):
     # While EXTERNAL, look for the other instance this often; once it stops
     # beaconing the supervisor goes back to IDLE so the panel stays truthful.
     EXTERNAL_RECHECK_MS = 2000
+    # How often a server taken back is checked for its exit (one started here
+    # reports it through its QProcess).
+    ADOPTED_POLL_MS = 500
 
     def __init__(
         self,
@@ -192,6 +201,9 @@ class ServerSupervisor(QObject):
         requires_data_dir: bool = True,
         beacon_id: Optional[str] = None,
         label: Optional[str] = None,
+        record_dir: Optional[str] = None,
+        stop_event: bool = False,
+        log_path: Optional[str] = None,
         parent: Optional[QObject] = None,
     ):
         super().__init__(parent)
@@ -211,6 +223,23 @@ class ServerSupervisor(QObject):
         # over its own protocol; returns truthy on success.  Set by the
         # dashboard once the server's client exists.  ``None`` -> hard kill.
         self.shutdown_request: Optional[Callable[[], bool]] = None
+        # Where the running server is recorded, for the next dashboard to take
+        # it back if this one dies (None: not recorded, never taken back).
+        self.record_dir = record_dir
+        # The server attaches to beacon.supervised: it is given a stop event
+        # (its shutdown request) and, with log_path, a log file of its own.
+        self.stop_event = bool(stop_event)
+        self.log_path = log_path
+        self._stop_event_name: Optional[str] = None
+        if self.stop_event:
+            self.shutdown_request = self._signal_stop_event
+        self._record: Optional[server_records.ServerRecord] = None
+        # A server of a dead dashboard that this one took back; its process
+        # handle is held, so its pid cannot come to name another process.
+        self._adopted = None
+        self._adopted_timer = QTimer(self)
+        self._adopted_timer.setInterval(self.ADOPTED_POLL_MS)
+        self._adopted_timer.timeout.connect(self._poll_adopted)
 
         self._state = SupervisorState.IDLE
         self._proc: Optional[QProcess] = None
@@ -243,6 +272,8 @@ class ServerSupervisor(QObject):
         return self._state
 
     def is_alive(self) -> bool:
+        if self._adopted is not None:
+            return self._adopted.poll() is None
         return self._proc is not None and self._proc.state() != QProcess.ProcessState.NotRunning
 
     def is_running(self) -> bool:
@@ -250,6 +281,8 @@ class ServerSupervisor(QObject):
         return self.is_alive()
 
     def pid(self) -> int:
+        if self._adopted is not None:
+            return self._adopted.pid
         try:
             return int(self._proc.processId()) if self._proc is not None else 0
         except Exception:
@@ -282,6 +315,13 @@ class ServerSupervisor(QObject):
                 return f"beacon '{self.beacon_id}' already on the subnet"
         if self.snapshot_port and _is_port_in_use(self.snapshot_host or "127.0.0.1", self.snapshot_port):
             return f"port {self.snapshot_host}:{self.snapshot_port} already bound"
+        record = self._read_record()
+        if record is not None and not record.owner_is_this_process():
+            watch = record.watch()
+            if watch is not None:
+                watch.close()
+                if record.owner_alive():
+                    return f"pid {record.pid} runs under another dashboard (pid {record.owner_pid})"
         return ""
 
     def _recheck_external(self) -> None:
@@ -301,14 +341,83 @@ class ServerSupervisor(QObject):
         if self._state == SupervisorState.EXTERNAL:
             self._set_state(SupervisorState.IDLE)
 
+    # ------------------------------------------------------------------
+    # Leftovers of a dashboard that is gone
+    # ------------------------------------------------------------------
+
+    def _read_record(self):
+        if self.record_dir is None:
+            return None
+        return server_records.read(self.record_dir, self.server_id)
+
+    def take_back(self) -> bool:
+        """Take over a server left running by a dashboard that crashed or was
+        killed.  True when one was: it is then RUNNING here, untouched.  A
+        server whose dashboard is still alive is never taken."""
+        if self.is_alive() or self._precheck_in_flight:
+            return False
+        record = self._read_record()
+        if record is None:
+            return False
+        watch = record.watch()
+        if watch is None:
+            server_records.remove(self.record_dir, record)    # it ended meanwhile
+            return False
+        if not record.owner_is_this_process() and record.owner_alive():
+            watch.close()
+            return False
+        _LOG.warning("%s: taking back pid %d, left running by a dashboard that is gone (pid %d)",
+                     self.server_id, record.pid, record.owner_pid)
+        record.owner_pid = os.getpid()
+        record.owner_started = server_records.process_started()
+        server_records.write(self.record_dir, record)
+        self._release_old_proc()
+        self._flush_partial_lines()
+        self._record = record
+        self._adopted = watch
+        self._stop_event_name = record.stop_event
+        self._stop_requested = False
+        self._graceful_sent_at = None
+        self._child_started_at = time.monotonic() - max(0.0, time.time() - record.started)
+        self._adopted_timer.start()
+        self.log_line.emit(f"[SUP] taken back (pid {record.pid}): left running by a dashboard "
+                           f"that is gone; its output goes to "
+                           f"{record.log_path or 'nowhere until it is restarted'}")
+        self._set_state(SupervisorState.RUNNING)
+        return True
+
+    def _poll_adopted(self) -> None:
+        """Notice the exit of a server taken back; then as for one of ours."""
+        if self._adopted is None:
+            self._adopted_timer.stop()
+            return
+        code = self._adopted.poll()
+        if code is None:
+            return
+        self._adopted_timer.stop()
+        self._adopted.close()
+        self._adopted = None
+        if code > 0x7FFFFFFF:            # an NTSTATUS, as QProcess gives it
+            code -= 1 << 32
+        self._on_finished(code, QProcess.ExitStatus.NormalExit)
+
+    def _signal_stop_event(self) -> bool:
+        from beacon.supervised import signal_stop  # noqa: PLC0415
+        return signal_stop(self._stop_event_name)
+
     def start(self) -> None:
         """Start the supervised subprocess (no-op if already running).
+
+        A server left running by a dashboard that is gone is taken back
+        instead (:meth:`take_back`).
 
         The shared-data-dir precheck runs on a worker thread; the process is
         spawned from the main thread once it passes.  State is STARTING for
         the whole span so the header LED turns yellow immediately.
         """
         if self.is_alive() or self._precheck_in_flight:
+            return
+        if self.take_back():
             return
         if self._state == SupervisorState.EXTERNAL:
             # Re-probe: the external instance may have gone away.
@@ -397,7 +506,7 @@ class ServerSupervisor(QObject):
         """
         self._stop_requested = True
         self._restart_pending = False
-        if self._proc is None or not self.is_alive():
+        if not self.is_alive():
             if not self._precheck_in_flight:
                 self._set_state(SupervisorState.IDLE)
             return
@@ -409,7 +518,7 @@ class ServerSupervisor(QObject):
         self._send_graceful_shutdown()
         if blocking:
             grace_ms = int(self.graceful_stop_timeout_s * 1000)
-            if not self._proc.waitForFinished(grace_ms):
+            if not self.wait_for_finished(grace_ms):
                 _LOG.info("%s: graceful shutdown not honored in %d ms, killing",
                           self.server_id, grace_ms)
                 self.force_kill(wait_ms=1000)
@@ -429,7 +538,7 @@ class ServerSupervisor(QObject):
         """
         self._stop_requested = True
         self._restart_pending = False
-        if self._proc is None or not self.is_alive():
+        if not self.is_alive():
             if not self._precheck_in_flight:
                 self._set_state(SupervisorState.IDLE)
             return
@@ -455,20 +564,25 @@ class ServerSupervisor(QObject):
 
     def force_kill(self, *, wait_ms: int = 500) -> None:
         """Hard-kill the child tree if it's still alive, then wait briefly."""
-        if self._proc is None or not self.is_alive():
+        if not self.is_alive():
             return
-        if not _kill_pid_tree(self.pid()):
+        if not _kill_pid_tree(self.pid()) and self._proc is not None:
             try:
                 self._proc.kill()
             except Exception as exc:
                 _LOG.error("%s: kill() raised: %r", self.server_id, exc)
-        try:
-            self._proc.waitForFinished(wait_ms)
-        except Exception:
-            pass
+        self.wait_for_finished(wait_ms)
 
     def wait_for_finished(self, timeout_ms: int) -> bool:
         """Wait for the subprocess to exit; ``True`` if it did."""
+        if self._adopted is not None:
+            deadline = time.monotonic() + max(0, int(timeout_ms)) / 1000
+            while self._adopted.poll() is None:
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.02)
+            self._poll_adopted()
+            return True
         if self._proc is None or not self.is_alive():
             return True
         try:
@@ -489,12 +603,9 @@ class ServerSupervisor(QObject):
         for the same port / COM device.
         """
         self._restart_pending = False
-        if self._proc is not None and self.is_alive():
+        if self.is_alive():
             self.stop(blocking=True)
-            try:
-                self._proc.waitForFinished(2000)
-            except Exception:
-                pass
+            self.wait_for_finished(2000)
         self.start()
 
     # ------------------------------------------------------------------
@@ -507,9 +618,10 @@ class ServerSupervisor(QObject):
         proc = QProcess(self)
         if self.cwd:
             proc.setWorkingDirectory(self.cwd)
-        if self.env_extra:
+        env_extra = {**self.env_extra, **self._supervised_env()}
+        if env_extra:
             env = QProcessEnvironment.systemEnvironment()
-            for k, v in self.env_extra.items():
+            for k, v in env_extra.items():
                 env.insert(k, v)
             proc.setProcessEnvironment(env)
         proc.setProcessChannelMode(QProcess.ProcessChannelMode.SeparateChannels)
@@ -548,6 +660,22 @@ class ServerSupervisor(QObject):
         self._set_state(SupervisorState.STARTING)
         proc.start(program, args)
 
+    def _supervised_env(self) -> dict[str, str]:
+        """What beacon.supervised reads: a stop event name, new for each start
+        (so a late request can never stop the next server), and a log file."""
+        self._stop_event_name = None
+        if not self.stop_event:
+            return {}
+        try:
+            from beacon.supervised import LOG_ENV, STOP_EVENT_ENV  # noqa: PLC0415
+        except ImportError:                  # an older beacon: it is killed, as before
+            return {}
+        self._stop_event_name = f"Local\\waxx-stop-{self.server_id}-{os.getpid()}-{time.time_ns()}"
+        env = {STOP_EVENT_ENV: self._stop_event_name}
+        if self.log_path:
+            env[LOG_ENV] = str(self.log_path)
+        return env
+
     def _release_old_proc(self) -> None:
         """Disconnect and schedule deletion of the previous, finished QProcess.
 
@@ -577,13 +705,19 @@ class ServerSupervisor(QObject):
         old.deleteLater()
 
     def _force_kill_if_alive(self) -> None:
-        if self._proc is not None and self.is_alive():
+        if self.is_alive():
             _LOG.warning("%s: graceful stop timed out, killing", self.server_id)
             self.force_kill(wait_ms=200)
 
     def _on_started(self) -> None:
         _LOG.info("%s: subprocess started pid=%s", self.server_id, self.pid())
         self._child_started_at = time.monotonic()
+        if self.record_dir is not None:
+            self._record = server_records.new_record(
+                self.server_id, self.pid(), stop_event=self._stop_event_name,
+                log_path=str(self.log_path) if self.stop_event and self.log_path else None)
+            if self._record is not None:
+                server_records.write(self.record_dir, self._record)
         self._set_state(SupervisorState.RUNNING)
 
     def _on_error(self, err: QProcess.ProcessError) -> None:
@@ -600,6 +734,9 @@ class ServerSupervisor(QObject):
         self._flush_partial_lines()
         self._graceful_sent_at = None
         self._child_exited_at = time.monotonic()
+        if self._record is not None:
+            server_records.remove(self.record_dir, self._record)
+            self._record = None
 
         started = self._child_started_at
         uptime = (self._child_exited_at - started) if started is not None else 0.0

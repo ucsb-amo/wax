@@ -129,6 +129,10 @@ class ServerSpec(PanelSpec):
     restart_on_crash:
         If True, the supervisor restarts the process when it exits non-zero
         with bounded exponential backoff (5 attempts within 60 s, then FAILED).
+    stop_event:
+        The server calls ``beacon.supervised.attach``: the supervisor stops it
+        through a Windows event instead of a kill, and gives it a log file of
+        its own on this PC.
     hidden_panel:
         If True, no dock panel is created - only the supervisor runs.
     requires_data_dir:
@@ -146,6 +150,7 @@ class ServerSpec(PanelSpec):
     snapshot_port: Optional[int] = None
     graceful_stop_timeout_s: float = 1.5
     restart_on_crash: bool = False
+    stop_event: bool = False
     hidden_panel: bool = False
     requires_data_dir: bool = True
 

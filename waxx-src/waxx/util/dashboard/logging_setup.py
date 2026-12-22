@@ -114,6 +114,16 @@ def _local_fallback_root() -> Path:
     return Path(base) / _APP_NAME / "dashboard" / "_logs"
 
 
+def server_record_dir() -> Path:
+    """Where a dashboard records the servers it runs (always on this PC)."""
+    return _local_fallback_root().parent / "servers"
+
+
+def local_server_log_path(server_id: str) -> Path:
+    """Log file, on this PC, of a server that writes its own (beacon.supervised)."""
+    return _local_fallback_root() / "server" / f"{server_id}__{_hostname()}.log"
+
+
 def _resolve_log_dir(kind: str) -> Path:
     """Return the directory log files should live in for *kind* in {"server","client"}.
 
@@ -624,6 +634,8 @@ __all__ = [
     "attach_panel_logger",
     "server_child_logger",
     "active_log_dir",
+    "server_record_dir",
+    "local_server_log_path",
     "pop_boot_warnings",
     "install_excepthooks",
     "install_qt_message_handler",
