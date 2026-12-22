@@ -354,3 +354,32 @@ def test_describe_failure_leaves_a_read_only_dialog(app):
         assert not dlg.live_form.editable
     finally:
         delete_widgets(app, [dlg])
+
+
+def test_the_run_tab_opens_with_its_readback_column_in_view(app):
+    dlg, _ = _dialog(app, FakeHost())
+    try:
+        dlg.tabs.setCurrentIndex(dlg.run_tab_index)
+        app.processEvents()
+        assert dlg.run_table.rowCount() > 0
+        assert dlg.run_table.horizontalScrollBar().maximum() == 0
+        dlg.resize(420, 420)                             # the user's size is left alone
+        dlg.tabs.setCurrentIndex(0)
+        dlg.tabs.setCurrentIndex(dlg.run_tab_index)
+        app.processEvents()
+        assert dlg.height() <= 450
+    finally:
+        delete_widgets(app, [dlg])
+
+
+def test_messages_follow_the_theme(app):
+    from waxx.util.live_od.gui import theme
+    dlg, _ = _dialog(app, FakeHost())
+    try:
+        dlg.show_message("refused", "error")
+        assert theme.color("error") in dlg.message.styleSheet()
+        theme.apply_theme(not theme.is_dark())
+        assert theme.color("error") in dlg.message.styleSheet()
+    finally:
+        theme.apply_theme(not theme.is_dark())
+        delete_widgets(app, [dlg])

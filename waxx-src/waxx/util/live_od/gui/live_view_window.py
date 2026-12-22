@@ -241,6 +241,7 @@ class LiveViewWindow(QMainWindow):
         self._viewer_factory = viewer_factory or _default_viewer
         self._start_streams = bool(start_streams)
         self._docks: dict = {}              # camera_key -> (_Dock, _ViewPanel, PacedSource)
+        self._columns: list = []            # the grid: each column's camera_keys, top to bottom
         self._entries: dict = {}
         self._run_active_explicit = False
         self._run_active_snapshot = False
@@ -361,10 +362,7 @@ class LiveViewWindow(QMainWindow):
         dock = _Dock(key, self)
         dock.setWidget(panel)
         dock.closing.connect(self._on_dock_closing)
-        others = [d for d, _p, _s in self._docks.values()]
-        self.addDockWidget(Qt.DockWidgetArea.TopDockWidgetArea, dock)
-        if others:
-            self.splitDockWidget(others[-1], dock, Qt.Orientation.Horizontal)
+        self._place_dock(key, dock)
         self._docks[key] = (dock, panel, source)
         self._placeholder.hide()
         self._render_stream_button(key)
@@ -376,11 +374,34 @@ class LiveViewWindow(QMainWindow):
         self.raise_()
         self.view_opened.emit(key)
 
+    def _place_dock(self, key: str, dock) -> None:
+        """Two cameras side by side, the third and fourth under them: four in one
+        row are wider than a screen. Docks already open are not moved."""
+        area = Qt.DockWidgetArea.TopDockWidgetArea
+        if len(self._columns) >= 2:
+            column = min(self._columns, key=len)
+            above = self._docks[column[-1]][0]
+            if not above.isFloating():
+                self.addDockWidget(area, dock)
+                room = above.height()
+                self.splitDockWidget(above, dock, Qt.Orientation.Vertical)
+                self.resizeDocks([above, dock], [room // 2, room // 2], Qt.Orientation.Vertical)
+                column.append(key)
+                return
+            column.append(key)
+        else:
+            self._columns.append([key])
+        self.addDockWidget(area, dock, Qt.Orientation.Horizontal)
+
     def close_camera(self, key: str) -> None:
         """End this window's view of ``key`` (the stream is left to the host)."""
         item = self._docks.pop(key, None)
         if item is None:
             return
+        for column in self._columns:
+            if key in column:
+                column.remove(key)
+        self._columns = [column for column in self._columns if column]
         dock, panel, _source = item
         try:
             dock.closing.disconnect(self._on_dock_closing)

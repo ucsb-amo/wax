@@ -100,7 +100,7 @@ def test_a_reset_during_the_save_is_ignored_and_said(held, records_seen):
     srv, init, gate = held
     rid = init["run_id"]
     state_before = srv._handle_poll({"tag": "POLL"})["run_state"]
-    text = f"Reset ignored: run {rid} is being saved (it is complete)"
+    text = f"Abort ignored: run {rid} is being saved (it is complete)"
     assert srv._handle_reset({"tag": "RESET"}) == {"ok": True, "ignored": True,
                                                    "saving": True, "run_id": rid,
                                                    "message": text}
@@ -110,7 +110,7 @@ def test_a_reset_during_the_save_is_ignored_and_said(held, records_seen):
     assert poll["reset_requested"] is False and poll["run_state"] == state_before
     assert srv._abort_requested_at is None
     warned = [m for lvl, m in records_seen if lvl >= logging.WARNING and "save" in m]
-    assert warned == [f"Reset pressed during the save of run {rid}: ignored, "
+    assert warned == [f"Abort pressed during the save of run {rid}: ignored, "
                       f"the run is complete."]
     infos = [m for lvl, m in records_seen if lvl == logging.INFO and m == text]
     assert len(infos) == 3                               # one per press

@@ -429,3 +429,35 @@ def test_the_gear_button_opens_the_spec_dialog(qapp, monkeypatch):
     row = ap.AdjustParamRow(spec())
     row._spec_btn.click()
     assert len(opened) == 1 and opened[0].spec['key'] == "t_tof"
+
+
+# ---------------------------------------------------------------- the window's size
+
+def test_it_opens_large_enough_for_whole_rows(qapp):
+    panel = ap.AdjustPanel()
+    panel.populate([spec(key=f"t_some_parameter_{i}") for i in range(30)])
+    panel.show()
+    qapp.processEvents()
+    assert panel._scroll.horizontalScrollBar().maximum() == 0      # reset buttons in view
+    assert panel.height() >= 400
+    panel.close()
+
+
+def test_a_size_the_user_set_is_kept(qapp, fake_settings):
+    panel = ap.AdjustPanel()
+    panel.populate([spec()])
+    panel.show()
+    panel.resize(500, 333)
+    panel.close()
+    assert "adjust/geometry" in fake_settings.store
+    again = ap.AdjustPanel()
+    again.populate([spec(key=f"p{i}") for i in range(30)])
+    again.show()
+    assert (again.width(), again.height()) == (500, 333)
+    again.close()
+
+
+def test_a_panel_never_opened_stores_no_size(qapp, fake_settings):
+    panel = ap.AdjustPanel()
+    panel.close()
+    assert "adjust/geometry" not in fake_settings.store

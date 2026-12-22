@@ -107,14 +107,13 @@ def test_markers_are_drawn_on_the_raw_frames_unless_switched_off(viewer, app):
     assert viewer._raw_marker_items == []
 
 
-def test_crop_region_is_the_roi_and_else_the_view(viewer, app):
+def test_crop_region_is_the_roi_and_else_the_whole_image(viewer, app):
     viewer.handle_plot_data(make_shot())
     viewer.od_plot.getViewBox().setRange(xRange=(100, 300), yRange=(150, 250), padding=0)
     app.processEvents()
-    x0, x1, y0, y1 = viewer.get_crop_bounds((512, 512))
-    # the plot keeps the image's aspect ratio, so one axis may show more than asked
-    assert x0 <= 100 and x1 >= 300 and y0 <= 150 and y1 >= 250
-    assert (x1 - x0) < 512 or (y1 - y0) < 512
+    assert viewer.get_crop_bounds((512, 512)) == (0, 512, 0, 512)     # zoom changes nothing
+    cols, _ = viewer._sumx_curve.getData()
+    assert cols[0] == 0.5 and cols[-1] == 511.5
 
     viewer.roi_button.setChecked(True)
     viewer._roi_item.setPos([200, 150]); viewer._roi_item.setSize([100, 80])
@@ -125,6 +124,17 @@ def test_crop_region_is_the_roi_and_else_the_view(viewer, app):
 
     viewer.roi_button.setChecked(False)
     assert viewer.get_od_roi_rect() is None
+
+
+def test_auto_levels_still_follow_the_zoom(viewer, app):
+    """The colour scale is for looking: Auto sets it from the part on screen."""
+    viewer.handle_plot_data(make_shot(cx=256, cy=256))
+    viewer.auto_od_levels()
+    whole = viewer._od_max
+    viewer.od_plot.getViewBox().setRange(xRange=(0, 60), yRange=(0, 60), padding=0)
+    app.processEvents()
+    viewer.auto_od_levels()
+    assert viewer._od_max < whole
 
 
 def test_analyzer_crops_with_the_viewers_region(viewer, app):
@@ -1423,3 +1433,139 @@ def test_enter_in_the_marker_dialog_commits_the_size_and_presses_no_button(viewe
     assert viewer.get_markers()[0]["size"] == 44.0 and len(viewer.get_markers()) == 1
     assert dialog.isVisible()
     dialog.close()
+
+
+# ----------------------------------------------------------------------
+# Resizing
+# ----------------------------------------------------------------------
+
+def _raw_heights(viewer):
+    return [round(v.imageItem.mapRectToDevice(v.imageItem.boundingRect()).height())
+            for v in (viewer.img_atoms_view, viewer.img_light_view, viewer.img_dark_view)]
+
+
+def _resize(viewer, app, width, height):
+    viewer.resize(width, height)
+    for _ in range(4):
+        app.processEvents()
+
+
+def test_raw_frames_keep_their_size_through_resizes_and_shots(viewer, app):
+    _resize(viewer, app, 1200, 800)
+    viewer.handle_plot_data(make_shot())
+    viewer.handle_plot_data(make_shot())
+    app.processEvents()
+    before = _raw_heights(viewer)
+    for _ in range(3):
+        _resize(viewer, app, 800, 500)
+        viewer.handle_plot_data(make_shot())
+        _resize(viewer, app, 1200, 800)
+    assert _raw_heights(viewer) == pytest.approx(before, abs=2)
+
+
+def test_zooming_one_raw_frame_still_moves_the_others(viewer, app):
+    viewer.handle_plot_data(make_shot())
+    app.processEvents()
+    views = [v.getView() for v in (viewer.img_atoms_view, viewer.img_light_view,
+                                   viewer.img_dark_view)]
+    views[0].scaleBy((0.5, 0.5))
+    app.processEvents()
+    for vb in views[1:]:
+        assert np.allclose(vb.viewRange(), views[0].viewRange(), atol=3)
+    # and a new shot keeps the zoom
+    zoomed = views[0].viewRange()
+    viewer.handle_plot_data(make_shot())
+    app.processEvents()
+    assert np.allclose(views[0].viewRange(), zoomed, atol=3)
+
+
+def test_a_long_error_is_shortened_on_the_banner_only(app):
+    from PyQt6.QtGui import QGuiApplication
+    from PyQt6.QtWidgets import QPushButton
+    from waxx.util.live_od.gui.log_panel import BANNER_LINES, LogPanel, banner_text
+    short = "save failed\nFinish it with:\n    retry_pending_save(r'C:\\x.pkl')"
+    assert banner_text(short) == short
+    long = "\n".join(["Grab loop failed", "Traceback:"] + [f"  line {i}" for i in range(30)]
+                     + ["TimeoutError: no frame"])
+    shown = banner_text(long).split("\n")
+    assert len(shown) == BANNER_LINES
+    assert shown[0] == "Grab loop failed" and shown[-1] == "TimeoutError: no frame"
+    assert len(banner_text("x" * 5000)) < 200
+    panel = LogPanel()
+    panel.append_record(logging.ERROR, long)
+    assert "line 20" not in panel.banner._label.text()
+    assert "line 20" in panel._text.toPlainText()                # the log has all of it
+    next(b for b in panel.banner.findChildren(QPushButton) if b.text() == "Copy").click()
+    assert QGuiApplication.clipboard().text() == long
+
+
+def test_an_error_is_whole_while_the_log_is_collapsed(viewer, app):
+    from PyQt6.QtWidgets import QPushButton
+    log = viewer.output_window
+    _resize(viewer, app, 900, 700)
+    viewer.top_splitter.setSizes([150, 546])
+    open_height = viewer.top_splitter.sizes()[0]
+    log.set_collapsed(True)
+    app.processEvents()
+    collapsed = log.height()
+    log.append_record(logging.ERROR, "save failed\nsecond line")
+    for _ in range(4):
+        app.processEvents()
+    for button in log.banner.findChildren(QPushButton):
+        assert button.visibleRegion().boundingRect().height() == button.height()
+        assert button.height() >= button.minimumSizeHint().height()
+    log.banner.dismiss()
+    for _ in range(4):
+        app.processEvents()
+    assert log.height() == collapsed                              # no blank strip left
+    log.set_collapsed(False)
+    app.processEvents()
+    assert viewer.top_splitter.sizes()[0] == pytest.approx(open_height, abs=2)
+
+
+@pytest.mark.parametrize("collapsed", [False, True])
+def test_the_log_height_is_remembered(app, tmp_path, collapsed):
+    from PyQt6.QtCore import QSettings
+    from waxx.util.live_od.gui.viewer import LiveODViewer
+    settings = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)
+    heights = []
+    for start in range(2):
+        v = LiveODViewer()
+        _keep_alive.append(v)
+        v.attach_settings(settings)
+        _resize(v, app, 900, 900)
+        v.show()
+        app.processEvents()
+        if start == 0:
+            v.top_splitter.setSizes([220, 676])
+            app.processEvents()
+            heights.append(v.top_splitter.sizes()[0])
+            v.output_window.set_collapsed(collapsed)
+        else:
+            assert v.output_window.is_collapsed() == collapsed
+            v.output_window.set_collapsed(False)
+            app.processEvents()
+            heights.append(v.top_splitter.sizes()[0])
+        v.save_settings()
+        v.hide()
+    assert heights[1] == pytest.approx(heights[0], abs=3)
+
+
+def test_an_incomplete_save_does_not_look_like_a_complete_one(app):
+    from PyQt6.QtGui import QFontMetrics
+    from waxx.util.live_od.gui.status_strip import STATES, StatusStrip
+    strip = StatusStrip()
+    width = strip.minimumSizeHint().width()
+    strip.start_run(7, "scan", "andor", True, 5)
+    strip.set_state("saved")
+    assert strip.pill.text() == "Saved"
+    strip.set_state("saved", "INCOMPLETE: 3 of 15 images missing")
+    assert strip.pill.text() == "Incomplete"
+    assert STATES["incomplete"][1] in strip.pill.styleSheet()
+    assert "3 of 15" in strip.pill.toolTip()
+    assert strip.state() == "saved"                               # the run's state is unchanged
+    assert strip.minimumSizeHint().width() == width
+    assert QFontMetrics(strip.pill.font()).horizontalAdvance("Incomplete") <= strip.pill.width() - 8
+    strip.start_run(8, "scan", "andor", True, 5)
+    strip.set_state("running")
+    assert strip.pill.text() == "Running"

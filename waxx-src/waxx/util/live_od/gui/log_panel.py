@@ -60,10 +60,28 @@ def guess_level(text: str) -> int:
     return logging.INFO
 
 
+BANNER_LINES = 6            # an error's lines on the banner ...
+BANNER_LINE_CHARS = 160     # ... and each line's length, once it has to be shortened
+BANNER_CHARS = 700          # a text within both limits is shown as it is
+
+
+def banner_text(text: str) -> str:
+    """What the banner shows of an error: all of a short one; of a long one (a
+    traceback) its first lines and its last, which names the exception."""
+    lines = text.strip("\n").split("\n")
+    if len(lines) <= BANNER_LINES and len(text) <= BANNER_CHARS:
+        return text
+    if len(lines) > BANNER_LINES:
+        lines = lines[:BANNER_LINES - 2] + ["… (Copy and the log have all of it)", lines[-1]]
+    return "\n".join(line if len(line) <= BANNER_LINE_CHARS else line[:BANNER_LINE_CHARS - 1] + "…"
+                     for line in lines)
+
+
 class ErrorBanner(QFrame):
     """The latest error, pinned until dismissed."""
 
     dismissed = pyqtSignal()
+    shown = pyqtSignal()                # an error was put up (or replaced the last one)
 
     def __init__(self):
         super().__init__()
@@ -96,8 +114,9 @@ class ErrorBanner(QFrame):
         self._text = text
         stamp = time.strftime("%H:%M:%S", time.localtime(created))
         more = f"  (+{self._count - 1} earlier)" if self._count > 1 else ""
-        self._label.setText(f"<b>{stamp}</b>{more}<br>" + html.escape(text).replace("\n", "<br>"))
+        self._label.setText(f"<b>{stamp}</b>{more}<br>" + html.escape(banner_text(text)).replace("\n", "<br>"))
         self.show()
+        self.shown.emit()
 
     def dismiss(self):
         self._count = 0
@@ -109,6 +128,7 @@ class ErrorBanner(QFrame):
 class LogPanel(QWidget):
     error_logged = pyqtSignal(str)      # an ERROR-or-worse record was appended
     collapsed_changed = pyqtSignal(bool)
+    collapsed_height_changed = pyqtSignal()     # while collapsed: the banner came, went or rewrapped
 
     def __init__(self):
         super().__init__()
@@ -144,6 +164,8 @@ class LogPanel(QWidget):
         self._header.setLayout(header)
 
         self.banner = ErrorBanner()
+        self.banner.shown.connect(self._fit_collapsed_height)
+        self.banner.dismissed.connect(self._fit_collapsed_height)
 
         self._text = QPlainTextEdit()
         self._text.setReadOnly(True)
@@ -249,17 +271,36 @@ class LogPanel(QWidget):
     # ------------------------------------------------------------------
 
     def set_collapsed(self, collapsed: bool):
+        if bool(collapsed) == self._collapsed:
+            return          # opening an open log must not give it another height
         self._collapsed = bool(collapsed)
         self._text.setVisible(not self._collapsed)
         self._toggle.setArrowType(Qt.ArrowType.RightArrow if self._collapsed
                                   else Qt.ArrowType.DownArrow)
         if self._collapsed:
-            self.setMaximumHeight(self._header.sizeHint().height()
-                                  + (self.banner.sizeHint().height() if self.banner.isVisible() else 0)
-                                  + 8)
+            self.setMaximumHeight(self._collapsed_height())
         else:
             self.setMaximumHeight(16777215)
         self.collapsed_changed.emit(self._collapsed)
+
+    def _collapsed_height(self) -> int:
+        """The header, and the whole of an error that is up: its Copy and Dismiss
+        are needed as much with the log collapsed."""
+        height = self._header.sizeHint().height() + 8
+        if not self.banner.isHidden():
+            wrapped = self.banner.heightForWidth(self.width())
+            height += max(wrapped, self.banner.minimumSizeHint().height()) + self.layout().spacing()
+        return height
+
+    def _fit_collapsed_height(self):
+        if self._collapsed and self.maximumHeight() != self._collapsed_height():
+            self.setMaximumHeight(self._collapsed_height())
+            self.collapsed_height_changed.emit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self._fit_collapsed_height()        # the error's text wraps differently
 
     def is_collapsed(self) -> bool:
         return self._collapsed

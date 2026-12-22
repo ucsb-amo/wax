@@ -44,6 +44,7 @@ STATES = {
     "running":            ("Running", "#43a047"),
     "saving":             ("Saving", "#1e88e5"),
     "saved":              ("Saved", "#2e7d32"),
+    "incomplete":         ("Incomplete", "#b26a00"),    # shown for a "saved" that says so
     "done":               ("Done", "#2e7d32"),
     "aborting":           ("Aborting", "#fb8c00"),
     "aborted":            ("Aborted", "#fb8c00"),
@@ -56,6 +57,7 @@ STATE_TIPS = {
     "waiting_camera": "Waiting for the camera to report ready",
     "waiting_grab_drain": "Waiting for the previous run's grab loop to let go of the camera",
     "done": "Finished; nothing was saved",
+    "incomplete": "Saved, but not a complete run: the log says what is missing",
     "aborting": ("Abort requested; waiting for the experiment to stop. It checks at the "
                  "end of each shot, so this can take up to a shot."),
     "no_reply": ("Abort requested, and the experiment has not answered. Its process may "
@@ -227,6 +229,14 @@ class StatusStrip(QWidget):
     def state(self) -> str:
         return "stalled" if self._stalled else self._state
 
+    def _shown_state(self) -> str:
+        """The state the pill names. The server reports an incomplete save as
+        "saved" with the detail "INCOMPLETE: <reason>"; it must not look like a
+        complete one."""
+        if self._state == "saved" and self._detail.startswith("INCOMPLETE"):
+            return "incomplete"
+        return self.state()
+
     def start_run(self, run_id: int, expt_class: str = "", camera_key: str = "",
                   save_data: bool = True, n_shots: int = 0):
         self._run_id = int(run_id)
@@ -304,7 +314,7 @@ class StatusStrip(QWidget):
             self._render_timing()
 
     def _render_pill(self, stall_text: str = ""):
-        state = "stalled" if self._stalled else self._state
+        state = self._shown_state()
         text, color = STATES[state]
         self.pill.setText(text)
         self.pill.setToolTip("\n".join(t for t in (stall_text, STATE_TIPS.get(state, ""), self._detail) if t))
@@ -349,4 +359,4 @@ class StatusStrip(QWidget):
             self.title_changed.emit("")
             return
         run = f"Run {self._run_id}" if self._run_id else "unsaved run"
-        self.title_changed.emit(f"{run} — {STATES[self._state][0]} — {self._shot}/{self._n_shots}")
+        self.title_changed.emit(f"{run} — {STATES[self._shown_state()][0]} — {self._shot}/{self._n_shots}")

@@ -1631,7 +1631,7 @@ class LiveODServer(QThread, NetServer):
             f"run {self._current_run_id} ({self._current_expt_name or '?'}) is in progress and "
             f"its client ({self._who_text(self._current_client)}) is not known to be gone "
             f"({state}); a queued run never supersedes a live run. It ends by itself, or a "
-            f"person ends it (Reset in liveOD).",
+            f"person ends it (Abort in liveOD).",
             run_id=self._current_run_id)
 
     def _wait_exited_run(self, tag: str, limit_s: float = None):
@@ -2153,13 +2153,13 @@ class LiveODServer(QThread, NetServer):
         logger.info(self.reset_ignored_text())
         if self._reset_during_save_warned != run_id:
             self._reset_during_save_warned = run_id
-            logger.warning(f"Reset pressed during the save of run {run_id}: ignored, "
+            logger.warning(f"Abort pressed during the save of run {run_id}: ignored, "
                            f"the run is complete.")
         return True
 
     def reset_ignored_text(self) -> str:
-        """What a press of Reset during the save is told (window, remote viewer)."""
-        return f"Reset ignored: run {self._current_run_id} is being saved (it is complete)"
+        """What a press of Abort during the save is told (window, remote viewer)."""
+        return f"Abort ignored: run {self._current_run_id} is being saved (it is complete)"
 
     def _abort_reply_limit(self) -> float:
         """How long an Abort may wait for the experiment's answer before it is shown
@@ -2317,7 +2317,7 @@ class LiveODServer(QThread, NetServer):
         if self._run_file.saving:
             # the run is being saved: closing it as aborted would delete the
             # file under the save (it ends the run itself when it is done)
-            logger.warning(f"Reset pressed again during run {self._current_run_id}'s save: "
+            logger.warning(f"Abort pressed again during run {self._current_run_id}'s save: "
                            f"the save is left to finish; nothing is closed.")
             return False
         self._abort_again = True
@@ -2345,7 +2345,7 @@ class LiveODServer(QThread, NetServer):
         if waited is None:
             return                      # answered, or a new run, in the meantime
         run_id = self._current_run_id
-        logger.warning(f"Reset pressed again: run {run_id}'s abort has had no answer for "
+        logger.warning(f"Abort pressed again: run {run_id}'s abort has had no answer for "
                        f"{waited:.0f} s. The run is closed now, as the next run start would "
                        f"close it: its file is discarded (it was aborted). A late message from "
                        f"its experiment is ignored.")
@@ -2381,7 +2381,7 @@ class LiveODServer(QThread, NetServer):
         run_id = self._current_run_id
         logger.warning(f"Run {run_id}: its experiment's process is gone (no END_RUN) while the "
                        f"Andor is at EM gain above 300 (advanced mode): setting it back to 300 "
-                       f"now. The run stays open (Reset closes it; its file is kept).")
+                       f"now. The run stays open (Abort closes it; its file is kept).")
         host.undo_extreme_em_gain(token, "the experiment's process is gone")
 
     def _check_exited_run(self, now=None):
@@ -2496,7 +2496,7 @@ class LiveODServer(QThread, NetServer):
         self._abort_requested_at = None
         self._abort_again = False
         run_id = self._current_run_id
-        text = (f"Reset on run {run_id}: its process is gone -- the run is closed with what "
+        text = (f"Abort on run {run_id}: its process is gone -- the run is closed with what "
                 f"it has (not saved as complete); its file is KEPT")
         logger.warning(text + ".")
         self._exited_pending = {"why": self.DEAD_CLIENT_RESET_WHY, "t": time.monotonic()}

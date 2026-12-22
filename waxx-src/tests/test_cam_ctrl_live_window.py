@@ -294,3 +294,52 @@ def test_fake_host_and_stream_match_the_real_interfaces():
     missing = [m for m in HOST_METHODS + STREAM_METHODS if not callable(getattr(CameraHost, m, None))]
     assert missing == []
     assert missing_members(make_stream(FakeHost(), "xy_basler")) == []
+
+
+def test_four_cameras_open_in_a_two_by_two_grid(app):
+    from PyQt6.QtWidgets import QWidget
+    from waxx.util.live_od.gui.live_view_window import LiveViewWindow
+
+    class Viewer(QWidget):
+        def __init__(self, source):
+            super().__init__()
+            self.setMinimumSize(200, 100)
+
+        def open_camera(self):
+            pass
+
+        def shutdown(self):
+            pass
+
+    host = FakeHost()
+    for key in ("z_basler", "basler_2dmot"):
+        host.cams[key] = dict(host.cams["xy_basler"], key=key)
+    keys = ["xy_basler", "z_basler", "andor", "basler_2dmot"]
+    win = LiveViewWindow(host, stream_factory=make_stream, viewer_factory=Viewer)
+
+    def corners():
+        for _ in range(4):
+            app.processEvents()
+        return {k: (win._docks[k][0].x() > 0, win._docks[k][0].y() > 0) for k in win.open_keys()}
+    try:
+        for key in keys[:2]:
+            win.show_camera(key)
+        assert corners() == {keys[0]: (False, False), keys[1]: (True, False)}    # side by side
+        for key in keys[2:]:
+            win.show_camera(key)
+        assert sorted(corners().values()) == [(False, False), (False, True),
+                                              (True, False), (True, True)]
+        # a camera closed and opened again takes the free place
+        win.close_camera(keys[1])
+        win.show_camera(keys[1])
+        assert len(set(corners().values())) == 4
+        # a whole column closed: the next two make a new one
+        for key in [k for k, (right, _low) in corners().items() if right]:
+            win.close_camera(key)
+        for key in [k for k in keys if k not in win.open_keys()]:
+            win.show_camera(key)
+        assert len(set(corners().values())) == 4
+    finally:
+        for key in list(win.open_keys()):
+            win.close_camera(key)
+        delete_widgets(app, [win])

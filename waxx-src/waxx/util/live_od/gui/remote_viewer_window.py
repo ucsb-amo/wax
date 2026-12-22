@@ -32,6 +32,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from waxx.util.live_od.gui import theme
 from waxx.util.live_od.gui.plotter import LiveODPlotter, ShotPlotData
 from waxx.util.live_od.gui.viewer import LiveODViewer
 from waxx.util.live_od.gui.live_scalar_plot_window import LiveScalarPlotWindow
@@ -464,7 +465,8 @@ class RemoteViewerWindow(QWidget):
         self.reset_button = self.abort_button       # the name it had
 
         self.connection_label = QLabel("Searching for LiveOD server…")
-        self.connection_label.setStyleSheet("color: #9a9a9a; font-size: 10px;")
+        self._restyle()
+        theme.notifier().changed.connect(self._restyle)
         self.connection_label.setFixedWidth(170)
         self.reconnect_button = QPushButton("Reconnect")
         self.reconnect_button.clicked.connect(self._on_reconnect_clicked)
@@ -502,6 +504,9 @@ class RemoteViewerWindow(QWidget):
     # ------------------------------------------------------------------
     # Slots
     # ------------------------------------------------------------------
+
+    def _restyle(self, *_):
+        self.connection_label.setStyleSheet(f"color: {theme.color('muted')}; font-size: 10px;")
 
     def _on_connection_status(self, msg: str):
         self.connection_label.setText(msg)
@@ -695,11 +700,11 @@ class RemoteViewerWindow(QWidget):
             return
         run_id = int(poll.get('run_id') or 0)
         name = f"run {run_id}" if run_id else "the unsaved run"
-        self._on_gui_signal.emit(lambda: self.msg(f"Abort: sending Reset for {name}…"))
+        self._on_gui_signal.emit(lambda: self.msg(f"Abort: asking liveOD to abort {name}…"))
         payload = {'tag': 'RESET', 'source': 'person'}
         if run_id:
             payload['run_id'] = run_id      # refused if another run is in progress by then
-        self._request(payload, "Reset")
+        self._request(payload, "Abort")
 
     # ------------------------------------------------------------------
     # Live scalar plot, FK TOF, Adjust
