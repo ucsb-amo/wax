@@ -115,6 +115,8 @@ class _PanelDockBase(QDockWidget):
 
     #: Emitted after the real body has been constructed (or an ErrorBodyWidget swapped in).
     body_realized = pyqtSignal(object)  # the panel
+    #: The body's alert (why the panel flashes red), "" when it is over.
+    alert_changed = pyqtSignal(str)
 
     def __init__(
         self,
@@ -134,6 +136,7 @@ class _PanelDockBase(QDockWidget):
         self.icon = icon
         self._body_factory = body_factory
         self._active = False
+        self._alert = ""
         # Allow shrinking; embedded GUIs sometimes carry oversized minimums.
         self.setMinimumSize(0, 0)
         # The header carries its own close glyph.  Not floatable: a header drag
@@ -216,6 +219,10 @@ class _PanelDockBase(QDockWidget):
         self._body_widget = widget
         for warn in lint_panel(widget, self.panel_id):
             _LOG.warning(warn)
+        body_alert = getattr(widget, "alert_changed", None)
+        if body_alert is not None:
+            body_alert.connect(self._set_alert)
+            self._set_alert(widget.alert())
         self.body_realized.emit(self)
 
     def _retry_body(self) -> None:
@@ -227,6 +234,16 @@ class _PanelDockBase(QDockWidget):
 
     def header(self) -> PanelHeaderBar:
         return self._header
+
+    def alert(self) -> str:
+        """Why the panel flashes red (see ``panel_alerts``); "" when it does not."""
+        return self._alert
+
+    def _set_alert(self, reason: str) -> None:
+        if reason != self._alert:
+            self._alert = reason
+            self._header.set_alert_reason(reason)
+            self.alert_changed.emit(reason)
 
     # ------------------------------------------------------------------
     # Focus accent

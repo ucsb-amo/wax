@@ -121,6 +121,7 @@ class PanelHeaderBar(QWidget):
         # QWidget needs WA_StyledBackground for QSS borders to render.
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._active = False
+        self._alert_lit = False
         self._apply_frame_style()
 
         layout = QHBoxLayout(self)
@@ -208,6 +209,16 @@ class PanelHeaderBar(QWidget):
             return
         self._active = active
         self._apply_frame_style()
+
+    def set_alert_lit(self, lit: bool) -> None:
+        """Red background: the "on" half of an alert's flashing."""
+        lit = bool(lit)
+        if lit != self._alert_lit:
+            self._alert_lit = lit
+            self._apply_frame_style()
+
+    def set_alert_reason(self, reason: str) -> None:
+        self._title.setToolTip(reason)
 
     def set_server_controls_visible(self, visible: bool) -> None:
         """Hide the Server pill for in-process servers (no subprocess); the
@@ -301,8 +312,9 @@ class PanelHeaderBar(QWidget):
 
     def _apply_frame_style(self) -> None:
         border = theme.ACCENT if self._active else theme.BORDER
+        background = theme.ALERT if self._alert_lit else theme.BG_RAISED
         self.setStyleSheet(
-            f"QWidget#PanelHeaderBar {{ background-color: {theme.BG_RAISED};"
+            f"QWidget#PanelHeaderBar {{ background-color: {background};"
             f" border-top: 1px solid {border};"
             f" border-left: 1px solid {border};"
             f" border-right: 1px solid {border};"

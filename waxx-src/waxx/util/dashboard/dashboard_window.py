@@ -96,6 +96,7 @@ from waxx.util.dashboard.layout_picker import LayoutPicker
 from waxx.util.dashboard.layout_store import DEFAULT_NAME, LayoutSnapshot, LayoutStore
 from waxx.util.dashboard.logging_setup import active_log_dir, pop_boot_warnings
 from waxx.util.dashboard.network_load import NetworkLoadButton
+from waxx.util.dashboard.panel_alerts import PanelAlerts
 from waxx.util.dashboard.panel_container import IMPORT_LOCK, ClientPanel, ServerPanel, _PanelDockBase
 from waxx.util.dashboard.panel_finder import PanelEntry, PanelFinder
 from waxx.util.dashboard.panel_window import PanelWindow
@@ -472,6 +473,7 @@ class DashboardMainWindow(QMainWindow):
         self._place_default_layout()
         for panel in self._panels:
             self._wire_panel(panel)
+        self._alerts = PanelAlerts(self, self._panels)   # red flashing headers / tabs
         self._build_menu()
         self._build_toolbar()
         self._restore_layout()

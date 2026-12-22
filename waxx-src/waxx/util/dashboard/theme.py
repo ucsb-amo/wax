@@ -43,6 +43,7 @@ HIGHLIGHT     = "#3c6eb4"   # selection
 OK            = "#2e8b57"   # running / connected / on
 WARN          = "#d4a017"   # starting / stopping / loading
 ERR           = "#b22222"   # crashed / failed / error
+ALERT         = "#e02424"   # a flashing header / tab (panel_alerts)
 OFF           = "#777777"   # idle / disconnected / unknown
 EXTERNAL      = "#2e8b57"   # running, but not ours
 PENDING       = "#e08a1e"   # unsaved / staged edits (orange)
@@ -180,7 +181,7 @@ __all__ = [
     "BG", "BG_SUNKEN", "BG_RAISED", "BG_BUTTON", "BG_BUTTON_HOVER", "BG_ALT", "BG_CARD",
     "FG", "FG_STRONG", "FG_MUTED", "FG_DISABLED",
     "BORDER", "BORDER_STRONG", "ACCENT", "HIGHLIGHT",
-    "OK", "WARN", "ERR", "OFF", "EXTERNAL", "PENDING", "UNDO",
+    "OK", "WARN", "ERR", "ALERT", "OFF", "EXTERNAL", "PENDING", "UNDO",
     "state_color", "conn_color", "pill_css", "header_button_css",
     "app_stylesheet", "apply_dark_theme",
 ]

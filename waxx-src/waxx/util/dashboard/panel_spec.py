@@ -74,7 +74,8 @@ class PanelSpec:
         Build the body at startup even if the panel is hidden or behind a
         tab.  Default False: bodies are built when the panel first becomes
         visible.  Set True for in-process servers whose body *is* the
-        server.
+        server, and for bodies that must be able to flash the panel's tab
+        (``WidgetPanelBase.set_alert``) before anyone has opened it.
     """
 
     id: str
