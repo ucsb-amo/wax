@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import QApplication, QPushButton
 from waxx.util.comms_server.comm_server import STATES
 from waxx.util.device_state.connections import Connection
 from waxx.util.guis import composite_panel as cp
+from waxx.util.guis import qt_upkeep
 from waxx.util.guis import device_control_gui as dc
 from waxx.util.guis import sequences_panel as sp
 from waxx.util.guis.device_summary import (
@@ -37,7 +38,7 @@ def fakes(monkeypatch):
     monkeypatch.setattr(sp, "_OpSender", FakeSender)
     # A wheel guard cached while another module's QApplication lived died
     # with it: build a fresh one for the composite cards.
-    monkeypatch.setattr(cp, "_WHEEL_GUARD", None)
+    monkeypatch.setattr(qt_upkeep, "_WHEEL_GUARD", None)
 
 
 LOOP = {"key": "auto_tof", "title": "BEC TOF loop", "expt": "auto_tof",
