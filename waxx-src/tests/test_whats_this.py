@@ -197,7 +197,7 @@ def test_dashboard_menu_names_the_panel(app, panel):
     menu = QMenu()
     title = panel.header()._title
     act = wt.add_panel_entry(menu, [panel], widget=title, pos=QPoint(0, 0))
-    assert act.text() == "What is Demo panel?" and menu.actions()[0] is act
+    assert act.text() == "What is Demo panel?" and menu.actions()[-1] is act
 
 
 def test_every_text_is_short_and_has_a_title():

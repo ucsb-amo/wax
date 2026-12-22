@@ -45,7 +45,7 @@ def _entry(node: ast.AST, file: str) -> "Entry | None":
         text = _const(node.args[0])
     else:                                               # a spec: ServerSpec(help=...), ...
         text = kw.get("help", "")
-        if called == "add_argument":
+        if called in ("add_argument", "add_parser"):   # a command line's own help
             return None
         kw = {"title": kw.get("label", "") or (_const(node.args[0]) if node.args else ""),
               "colors": kw.get("help_colors", "")}

@@ -299,10 +299,10 @@ def add_panel_entry(menu: QMenu, panels, widget: Optional[QWidget] = None,
     if item is None:
         return None
     is_panel = any(p.label == item.title for p in panels)
+    menu.addSeparator()
     act = menu.addAction(f"What is {item.title}?" if is_panel else LABEL)
     act.setObjectName("whats_this")
     act.triggered.connect(lambda _c=False: show_help(item))
-    menu.addSeparator()
     return act
 
 

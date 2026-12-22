@@ -33,7 +33,7 @@ import logging
 from typing import Optional
 
 from PyQt6 import QtCore
-from PyQt6.QtCore import QSize, QTimer, Qt
+from PyQt6.QtCore import QSize, QTimer, Qt, pyqtSignal
 from PyQt6.QtWidgets import QBoxLayout, QLabel, QLayout, QWidget
 
 from waxx.util.dashboard import theme
@@ -49,10 +49,30 @@ class WidgetPanelBase(QWidget):
     panel is destroyed (timers, threads, sockets should be torn down here).
     Subclasses override :meth:`cleanup` - the default implementation calls
     :func:`auto_cleanup_timers`.
+
+    :meth:`set_alert` makes the panel's header and tab flash red.
     """
+
+    #: The reason the panel should flash red, or "" when it should not.
+    alert_changed = pyqtSignal(str)
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
+        self._alert = ""
+
+    def alert(self) -> str:
+        return self._alert
+
+    def set_alert(self, reason: str) -> None:
+        """Flash the panel's header and tab red until called with ``""``.
+
+        *reason* is a short sentence, shown as the panel title's tooltip.  To
+        flash while its panel is behind another tab, a body must exist: give
+        its spec ``realize_eagerly=True``.
+        """
+        if reason != self._alert:
+            self._alert = reason
+            self.alert_changed.emit(reason)
 
     def cleanup(self) -> None:
         """Tear down timers / threads / sockets owned by this panel."""
