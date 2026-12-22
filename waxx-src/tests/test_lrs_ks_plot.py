@@ -127,3 +127,19 @@ def test_turning_a_supply_on_asks_first(qapp, monkeypatch):
     answer(yes)
     assert sent == [("turn_on", "10.0.0.1")]
     row.deleteLater()
+
+
+def test_a_click_on_a_fault_clears_it_even_with_the_output_off(qapp, monkeypatch):
+    sent = []
+
+    class _Client:
+        def __getattr__(self, name):
+            return lambda *a: sent.append((name, *a))
+
+    row = ks._SupplyRow(_Client(), "10.0.0.1", 170)
+    monkeypatch.setattr(ks.QThreadPool.globalInstance(), "start", lambda job: job.run())
+    monkeypatch.setattr(ks.QMessageBox, "question", lambda *a: pytest.fail("asked to turn on"))
+    row.apply_snapshot(dict(_snapshot(1.0, 1)[0], output_on=False, status=2, current_a=0.0))
+    row._on_click()
+    assert sent == [("clear_protect", "10.0.0.1")]
+    row.deleteLater()

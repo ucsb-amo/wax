@@ -461,3 +461,59 @@ def test_panel_shortcut_brings_a_covered_panel_forward(qapp, ini):
         assert a.isHidden()
     finally:
         _close(win)
+
+
+# --- a panel that gets its content late ----------------------------------------
+
+class _LateBody(QLabel):
+    def content_loaded(self):
+        return self.minimumWidth() > 0
+
+
+def _late_window(qapp, body):
+    make = {"alpha": lambda: body}
+    panels = [dw.PanelPlacement(ClientPanel(pid, pid, make.get(pid, lambda pid=pid: QLabel(pid))), area=area)
+              for pid, area in (("alpha", "bottom"), ("beta", "bottom"), ("gamma", "right"))]
+    win = dw.DashboardMainWindow("client", "Test dashboard", panels, host_ip="test")
+    if win.width() < 700:
+        win.resize(700, 600)
+    win.show()
+    _pump(qapp, lambda: win._layout_ready)
+    _pump(qapp, rounds=40)
+    return win
+
+
+def _load(qapp, win, body, width=400, height=300):
+    body.setMinimumSize(width, height)
+    _pump(qapp, lambda: not win._late_panels)
+    _pump(qapp, rounds=80)
+    assert not win._late_panels
+
+
+def test_a_panel_that_loads_late_does_not_squeeze_the_others(qapp, ini):
+    body = _LateBody("waiting")
+    win = _late_window(qapp, body)
+    _load(qapp, win, body)
+    assert not win._user_changed_layout            # its growth is not the user's change
+    sizes = {p.panel_id: p.size() for p in win._panels}
+    win._save_layout()
+    _close(win)
+
+    body = _LateBody("waiting")
+    win = _late_window(qapp, body)
+    assert win.panel("alpha").width() >= 400       # room held before the content is there
+    assert {p.panel_id: p.size() for p in win._panels} == sizes
+    _load(qapp, win, body)
+    assert {p.panel_id: p.size() for p in win._panels} == sizes
+    win._release_late_panels()
+    _close(win)
+
+
+def test_fit_runs_again_when_the_late_panel_is_too_big(qapp, ini, monkeypatch):
+    body = _LateBody("waiting")
+    win = _late_window(qapp, body)
+    calls = []
+    monkeypatch.setattr(win, "_fit_on_open", lambda: calls.append(1))
+    _load(qapp, win, body)
+    assert calls == [1]
+    _close(win)

@@ -207,6 +207,9 @@ class _SupplyRow(QWidget):
         ip = self._ip
         if not self._connected:
             func = lambda: client.reconnect(ip)
+        elif self._status:
+            # The button shows the fault: a click clears it, output on or off.
+            func = lambda: client.clear_protect(ip)
         elif self._output_on is False:
             reply = QMessageBox.question(
                 self, "Turn on the supply?",
@@ -215,7 +218,8 @@ class _SupplyRow(QWidget):
                 QMessageBox.StandardButton.No,
             )
             # Readings keep coming while it asks: act only if it is still off.
-            if reply != QMessageBox.StandardButton.Yes or not self._connected or self._output_on is not False:
+            if (reply != QMessageBox.StandardButton.Yes or not self._connected or self._status
+                    or self._output_on is not False):
                 return
             func = lambda: client.turn_on(ip)
         else:

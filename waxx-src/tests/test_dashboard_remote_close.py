@@ -12,7 +12,7 @@ import threading
 import time
 
 import pytest
-from PyQt6.QtCore import QObject, QSettings, pyqtSignal
+from PyQt6.QtCore import QObject, QSettings, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QLabel
 
 from waxx.util.dashboard import kdash
@@ -843,3 +843,26 @@ def test_kdash_kill_ends_a_real_process(tmp_path, monkeypatch, mode):
     assert proc.returncode == 1
     if mode:
         assert time.monotonic() - t0 < 20
+
+
+def test_close_window_names_every_step_and_stays_up_until_the_end(qapp):
+    from waxx.util.dashboard.com_shutdown_dialog import ComShutdownDialog
+    com = _FakeSup("als")
+    dlg = ComShutdownDialog([("ALS", "COM1", com)], others=["Monitor", "Basler"])
+    assert {k: v.text() for k, v in dlg._other_labels.items()} == {"Monitor": "waiting", "Basler": "waiting"}
+    QTimer.singleShot(50, lambda: setattr(com, "_alive", False))
+    dlg.exec()
+    assert dlg.isVisible() and dlg.result_reason() == "all_closed"
+    dlg.begin_finishing()
+    assert not dlg._cancel_btn.isVisible() and dlg._other_labels["Basler"].text().startswith("stopping")
+    dlg.servers_stopped(["Basler"])
+    assert dlg._other_labels["Monitor"].text() == "stopped"
+    assert dlg._other_labels["Basler"].text() == "still running"
+    dlg.show_step("Closing panel: Monitor…")
+    assert dlg._step.text() == "Closing panel: Monitor…"
+    dlg.hide()
+
+    dlg = ComShutdownDialog([("ALS", "COM1", _FakeSup("als"))], others=["Monitor"])
+    QTimer.singleShot(50, dlg._on_cancel)
+    dlg.exec()
+    assert not dlg.isVisible() and dlg.result_reason() == "user_cancelled"

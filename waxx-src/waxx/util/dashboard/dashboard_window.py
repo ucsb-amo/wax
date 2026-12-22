@@ -441,6 +441,16 @@ class DashboardMainWindow(QMainWindow):
         # What the last layout change replaced (see _remember_for_undo).
         self._undo: Optional[dict] = None
         self._startup_note = ""     # shown once the startup panels are built
+        self._close_window = None   # progress window while a close is under way
+        # Panels that reach their real size only once their server answers
+        # (the body has ``content_loaded() -> bool``) and have not yet.
+        self._late_panels: dict[str, tuple[int, int]] = {}      # -> the size held for it
+        self._user_changed_layout = False
+        self._fitted_on_open = False
+        self._late_timer = QTimer(self)
+        self._late_timer.setSingleShot(True)
+        self._late_timer.setInterval(300)
+        self._late_timer.timeout.connect(self._on_late_panel_loaded)
         self._search_words: dict[str, str] = {}
         self._server_confirm: Optional[Callable[[QWidget, str, str], bool]] = None
         # Docks shown / hidden / moved: re-decide the central widget's height
@@ -1064,13 +1074,79 @@ class DashboardMainWindow(QMainWindow):
             return
         _LOG.info("the layout needs %dx%d, this screen has %dx%d: rearranging the panels",
                   need.width(), need.height(), lw, lh)
-        self._remember_for_undo(fitted_for=key)
+        if not self._fitted_on_open:      # a second fit must not replace what "Put panels back" restores
+            self._remember_for_undo(fitted_for=key)
+        self._fitted_on_open = True
         self.statusBar().showMessage("Fitting the panels to this screen…")
         self._auto_on_open = True
         self._applying_until = time.monotonic() + 2.0
         if not self.isMaximized():
             self.showMaximized()
         QTimer.singleShot(300, self._auto_arrange_now)   # let the maximize land first
+
+    # --- panels that load late --------------------------------------------
+
+    #: How long the room of a panel that has not loaded yet is held (ms).
+    LATE_PANEL_HOLD_MS = 60000
+
+    def _reserve_for_late_panels(self) -> None:
+        """Hold the room a panel that loads late needed last time, so the saved
+        layout and the fit on open are right before its content is there."""
+        for panel in self._panels:
+            pid = panel.panel_id
+            if self._content_loaded(panel) is not False:
+                continue
+            self._late_panels[pid] = (0, 0)
+            try:
+                w, h = (int(v) for v in json.loads(self._settings.value(self._layout_key(f"loaded_size/{pid}"))))
+            except Exception:
+                continue           # never seen loaded on this PC
+            self._late_panels[pid] = (max(0, w), max(0, h))
+            panel.setMinimumSize(*self._late_panels[pid])
+        if self._late_panels:
+            QTimer.singleShot(self.LATE_PANEL_HOLD_MS, self._release_late_panels)
+
+    @staticmethod
+    def _content_loaded(panel: _PanelDockBase) -> Optional[bool]:
+        """None: the panel does not load late (or is not built)."""
+        fn = getattr(panel.body_widget(), "content_loaded", None) if panel.is_realized() else None
+        try:
+            return bool(fn()) if callable(fn) else None
+        except Exception:
+            _LOG.exception("content_loaded() failed for panel %s", panel.panel_id)
+            return None
+
+    def _release_late_panels(self) -> None:
+        for pid in self._late_panels:
+            self._late_panels[pid] = (0, 0)
+            self._by_id[pid].setMinimumSize(0, 0)
+
+    def _on_late_panel_loaded(self) -> None:
+        """A panel that loads late may have its content now: let it size itself,
+        and undo what its growth did to the other panels."""
+        if self._closing_now:
+            return
+        squeezed = False
+        for pid in list(self._late_panels):
+            panel = self._by_id[pid]
+            if self._content_loaded(panel) is False:
+                continue
+            held_w, held_h = self._late_panels.pop(pid)
+            need = panel.minimumSizeHint()
+            squeezed |= need.width() > held_w or need.height() > held_h
+            panel.setMinimumSize(0, 0)
+            self._settings.setValue(self._layout_key(f"loaded_size/{pid}"),
+                                    json.dumps([need.width(), need.height()]))
+        if not squeezed or self._user_changed_layout:
+            return
+        if self._last_loaded_layout and not self._fitted_on_open:
+            front = [p for p in self._panels if not p.visibleRegion().isEmpty()]
+            self._applying_until = time.monotonic() + 1.0
+            self._apply_layout_snapshot(self._last_loaded_layout)
+            for panel in front:
+                if not panel.isHidden():
+                    panel.raise_()
+        QTimer.singleShot(300, self._fit_on_open)
 
     def _pull_onto_screen(self, width: int, height: int) -> None:
         """Shrink the window to *width* x *height* if larger, and move it wholly onto its screen."""
@@ -1769,6 +1845,7 @@ class DashboardMainWindow(QMainWindow):
         self._mark_layout_dirty()
         if time.monotonic() < self._applying_until:
             return
+        self._user_changed_layout = True
         if self._layouts.active and not self._layouts.modified:
             self._layouts.modified = True
             self._refresh_layout_picker()
@@ -2303,6 +2380,7 @@ class DashboardMainWindow(QMainWindow):
         # them resizes docks.  Re-apply the snapshot once so the saved
         # layout actually sticks, then restore popped-out panels.
         self._applying_until = time.monotonic() + 1.0
+        self._reserve_for_late_panels()
         if self._last_loaded_layout:
             self._apply_layout_snapshot(self._last_loaded_layout)
         self._restore_popped_panels()
@@ -2453,6 +2531,12 @@ class DashboardMainWindow(QMainWindow):
                     self._note_user_layout_change()
             elif etype == QEvent.Type.Resize and isinstance(obj, _PanelDockBase):
                 self._mark_layout_dirty()
+        elif (etype == QEvent.Type.LayoutRequest and self._late_panels
+              and getattr(obj, "panel_id", None) in self._late_panels
+              and self._content_loaded(obj) is not False):
+            # Its growth resizes the docks and maybe the window: not the user's doing.
+            self._applying_until = max(self._applying_until, time.monotonic() + 1.0)
+            self._late_timer.start()
         return super().eventFilter(obj, ev)
 
     # ------------------------------------------------------------------
@@ -2474,6 +2558,11 @@ class DashboardMainWindow(QMainWindow):
                 remote.finish("error", detail=f"the close failed ({type(exc).__name__}: "
                               f"{exc}); the dashboard stays open, some servers may be "
                               "stopped")
+        finally:
+            progress, self._close_window = self._close_window, None
+            if progress is not None:
+                progress.hide()
+                progress.deleteLater()
         if ev.isAccepted():
             self._network_btn.stop()
             return
@@ -2529,6 +2618,11 @@ class DashboardMainWindow(QMainWindow):
                 com_port = pnl.header().com_button()._label
             com_entries.append((self._supervisor_labels.get(sid, sid), com_port, sup))
         com_forced: list[str] = []
+        com_labels = {label for label, _c, _s in com_entries}
+        other_labels = [self._supervisor_labels.get(sid, sid) for sid, s in sups if _sup_alive(s)]
+        other_labels = [label for label in other_labels if label not in com_labels]
+        if other_labels and not com_entries:
+            self._open_close_window([], others=other_labels)
         if com_entries:
             report("com_wait", servers=[label for label, _c, _s in com_entries],
                    timeout_s=(remote.com_timeout_s if remote is not None else None))
@@ -2540,9 +2634,10 @@ class DashboardMainWindow(QMainWindow):
                 if remote is not None:
                     dlg = ComShutdownDialog(
                         com_entries, parent=self, auto_force_after_s=remote.com_timeout_s,
-                        note=f"Remote close asked for by {remote.by}.")
+                        note=f"Remote close asked for by {remote.by}.", others=other_labels)
                 else:
-                    dlg = ComShutdownDialog(com_entries, parent=self)
+                    dlg = ComShutdownDialog(com_entries, parent=self, others=other_labels)
+                self._close_window = dlg
                 dlg.exec()
                 com_forced = dlg.forced_labels()
                 if dlg.result_reason() == RESULT_USER_CANCELLED:
@@ -2563,6 +2658,7 @@ class DashboardMainWindow(QMainWindow):
                 report("com_forced", servers=com_forced)
 
         # Phase 3: bounded collective wait, then one taskkill for survivors.
+        self._close_step("begin_finishing")
         grace = max([1500] + [int(getattr(s, "graceful_stop_timeout_s", 1.5) * 1000) for _, s in sups])
         killed = shutdown_all([s for _, s in sups], grace_ms=grace)
         if killed:
@@ -2572,6 +2668,7 @@ class DashboardMainWindow(QMainWindow):
         if survivors:
             _LOG.error("still running after the close's kills: %s", survivors)
         report("servers_stopped", hard_killed=list(killed), still_running=survivors)
+        self._close_step("servers_stopped", [self._supervisor_labels.get(sid, sid) for sid in survivors])
 
         # Phase 4: popped-out windows, links, panel bodies.
         for pid, win in list(self._popped.items()):
@@ -2591,6 +2688,7 @@ class DashboardMainWindow(QMainWindow):
             body = panel.body_widget()
             cleanup = getattr(body, "cleanup", None)
             if callable(cleanup):
+                self._close_step("show_step", f"Closing panel: {panel.label}…")
                 try:
                     cleanup()
                 except Exception:
@@ -2615,6 +2713,23 @@ class DashboardMainWindow(QMainWindow):
         super().closeEvent(ev)
         if remote is not None:
             self._exit_app_after_remote_close()
+
+    def _open_close_window(self, com_entries, **kwargs) -> None:
+        """The close's progress window, for a close with no COM server to wait for."""
+        try:
+            from waxx.util.dashboard.com_shutdown_dialog import ComShutdownDialog  # noqa: PLC0415
+            self._close_window = ComShutdownDialog(com_entries, parent=self, **kwargs)
+        except Exception:
+            _LOG.exception("no progress window for this close")
+
+    def _close_step(self, method: str, *args) -> None:
+        """Tell the close's progress window what is happening; never stops the close."""
+        if self._close_window is None:
+            return
+        try:
+            getattr(self._close_window, method)(*args)
+        except Exception:
+            _LOG.exception("close progress: %s failed", method)
 
     def _exit_app_after_remote_close(self) -> None:
         """Leave every event loop, a modal one left open included (a

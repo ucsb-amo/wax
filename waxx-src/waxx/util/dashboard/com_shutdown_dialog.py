@@ -1,4 +1,6 @@
-"""Modal dialog shown while COM-managing servers shut down.
+"""Progress window of a dashboard close: every server, then the panels.
+
+The part that waits is about the COM-managing servers.
 
 When the dashboard window is closed, supervisors whose ``ServerSpec`` has a
 non-empty ``com_label`` are prioritized: we send each a CTRL_BREAK (so the
@@ -21,16 +23,22 @@ release without user consent.  The one exception is a remote close
 (``kdash close``): the person who sent it consented, nobody may be at this PC
 to press a button, so ``auto_force_after_s`` force-kills what is left after
 that long (shown counting down; "Cancel close" still works until then).
+
+After that wait the window stays up without buttons (``begin_finishing``):
+the servers with no clean stop of their own are ended, then the panels are
+closed, each named while it is under way.  Those steps block the GUI thread,
+so each change is painted at once.
 """
 
 from __future__ import annotations
 
 import logging
+import sys
 import time
 from collections import deque
 from typing import Iterable
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QEventLoop, Qt, QTimer
 from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import (
     QDialog,
@@ -55,6 +63,23 @@ RESULT_USER_CANCELLED = "user_cancelled"
 _STATUS_TERMINATING = "terminating…"
 _STATUS_CLOSED = "closed"
 _STATUS_FORCED = "force-killed"
+_STATUS_WAITING = "waiting"
+_STATUS_STOPPING = "stopping…"
+_STATUS_STOPPED = "stopped"
+_STATUS_STILL_RUNNING = "still running"
+
+
+def _keep_painting_while_busy() -> None:
+    """Windows covers a window whose program has not answered for 5 s with a
+    frozen "Not Responding" copy; switch that off for the rest of this process,
+    which is closing."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes  # noqa: PLC0415
+        ctypes.windll.user32.DisableProcessWindowsGhosting()
+    except Exception:
+        _LOG.debug("could not switch off window ghosting", exc_info=True)
 
 
 class ComShutdownDialog(QDialog):
@@ -64,7 +89,8 @@ class ComShutdownDialog(QDialog):
     LOG_TAIL_LINES = 200
 
     def __init__(self, supervisors: Iterable[tuple[str, str, object]], parent=None, *,
-                 auto_force_after_s: float | None = None, note: str = ""):
+                 auto_force_after_s: float | None = None, note: str = "",
+                 others: Iterable[str] = ()):
         """
         Parameters
         ----------
@@ -78,13 +104,18 @@ class ComShutdownDialog(QDialog):
             remaining servers after that many seconds (remote close).
         note:
             An extra line at the top (who asked for a remote close).
+        others:
+            Labels of the servers that are stopped after the COM ones.
         """
         super().__init__(parent)
         self._auto_force_after_s = (None if auto_force_after_s is None
                                     else max(0.0, float(auto_force_after_s)))
         self._note = str(note or "")
+        self._others = list(others)
+        self._other_labels: dict[str, QLabel] = {}
+        self._loop: QEventLoop | None = None
         self._forced_labels: list[str] = []
-        self.setWindowTitle("Closing COM devices…")
+        self.setWindowTitle("Closing the dashboard…")
         self.setModal(True)
         self.setMinimumWidth(560)
         # Disable the system close button: the user must use one of the
@@ -123,6 +154,60 @@ class ComShutdownDialog(QDialog):
         """Labels of the servers this dialog force-killed."""
         return list(self._forced_labels)
 
+    def exec(self) -> int:
+        """Wait for the COM servers.  Unlike ``QDialog.exec`` the window stays
+        on screen afterwards, unless the close was cancelled."""
+        self._loop = QEventLoop()
+        self.show()
+        try:
+            self._loop.exec()
+        finally:
+            self._loop = None
+        return self.result()
+
+    def done(self, code: int) -> None:
+        if self._loop is None:
+            super().done(code)
+            return
+        self.setResult(code)
+        if code != QDialog.DialogCode.Accepted:
+            self.hide()
+        self._loop.quit()
+
+    def begin_finishing(self) -> None:
+        """The COM servers are done (or there were none): no more buttons, and
+        the other servers are being stopped."""
+        _keep_painting_while_busy()
+        self._poll_timer.stop()
+        self._cancel_btn.hide()
+        self._force_btn.hide()
+        self._countdown.hide()
+        for label in self._other_labels.values():
+            label.setText(_STATUS_STOPPING)
+        self._step.setText("Stopping the servers…")
+        self._step.show()
+        if not self.isVisible():
+            self.show()
+        self._paint_now()
+
+    def servers_stopped(self, still_running: Iterable[str] = ()) -> None:
+        left = set(still_running)
+        for name, label in self._other_labels.items():
+            bad = name in left
+            label.setText(_STATUS_STILL_RUNNING if bad else _STATUS_STOPPED)
+            label.setStyleSheet(f"color: {theme.ERR if bad else theme.OK}; font-weight: 600;")
+        self._paint_now()
+
+    def show_step(self, text: str) -> None:
+        self._step.setText(text)
+        self._paint_now()
+
+    def _paint_now(self) -> None:
+        # No event loop runs in these steps, and running one here would let
+        # timers and replies reach panels that are already closed.
+        self.layout().activate()
+        self.repaint()
+
     # ------------------------------------------------------------------
     # UI
     # ------------------------------------------------------------------
@@ -133,9 +218,8 @@ class ComShutdownDialog(QDialog):
         root.setSpacing(8)
 
         header = QLabel(
-            "Closing COM-managing servers — do not unplug devices.\n"
-            "Window will close automatically when each server has released "
-            "its serial port."
+            "Stopping the servers.  Do not unplug devices.\n"
+            "This window closes by itself when everything has stopped."
         )
         header.setWordWrap(True)
         root.addWidget(header)
@@ -165,8 +249,17 @@ class ComShutdownDialog(QDialog):
             grid.addWidget(elapsed_lbl, row, 3)
             self._status_labels[row - 1] = status_lbl
             self._elapsed_labels[row - 1] = elapsed_lbl
+        for row, label in enumerate(self._others, start=len(self._sups) + 1):
+            grid.addWidget(QLabel(label), row, 0)
+            status_lbl = QLabel(_STATUS_WAITING)
+            grid.addWidget(status_lbl, row, 2)
+            self._other_labels[label] = status_lbl
         grid_host.addLayout(grid)
         root.addLayout(grid_host)
+
+        self._step = QLabel("")
+        self._step.hide()
+        root.addWidget(self._step)
 
         # Live log tail.
         self._log_view = QPlainTextEdit(self)
