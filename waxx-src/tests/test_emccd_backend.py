@@ -620,3 +620,18 @@ def test_no_park_without_shutter_control(make_backend):
     be.apply(LIVE, "live")
     assert be.park() is False and not be.parked
     assert fake.calls("SetShutter") == [] and fake.calls("SetShutterEx") == []
+
+
+def test_a_4x4_run_delivers_128x128_frames_and_the_next_apply_is_unbinned(backend):
+    be, fake = backend
+    b4 = (0, 512, 0, 512, 4, 4)
+    rb = be.apply(dict(RUN, sensor_roi=b4, gain=50), "run")
+    assert rb["sensor_roi"].value == b4 and fake.hw["image"] == (4, 4, 1, 512, 1, 512)
+    assert be.sensor_info()["binning"] == [4, 4]
+    be.start_acquisition("run", n_frames=3)
+    fake.trigger(3)
+    frames = be.retrieve(0.5)
+    assert [f.image.shape for f in frames] == [(128, 128)] * 3
+    be.apply(LIVE, "live")
+    assert fake.hw["image"] == (1, 1, 1, 512, 1, 512)
+    assert be.sensor_info()["binning"] == [1, 1]

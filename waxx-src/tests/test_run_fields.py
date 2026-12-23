@@ -315,3 +315,36 @@ def test_kexp_apd_is_unchanged():
     apd.prepare_for_run()
     assert apd.resolution == (1, 1)
     assert apd.camera_type == "apd"
+
+
+# -- 4x4 binning -----------------------------------------------------------------
+def test_set_binning_sets_area_resolution_and_effective_pixel(capsys):
+    p = AndorParams()
+    p.select_imaging_type(0)
+    p.gain = 50.
+    p.set_binning(4)
+    for _ in range(2):                          # idempotent
+        p.prepare_for_run()
+        assert p.sensor_roi == (0, 512, 0, 512, 4, 4)
+        assert p.resolution == (128, 128)
+        assert p.pixel_size_m == pytest.approx(64e-6)
+    assert "saturate" not in capsys.readouterr().out
+    p.gain = 300.
+    p.prepare_for_run()
+    assert "saturate" in capsys.readouterr().out
+    p.set_binning(1)
+    p.prepare_for_run()
+    assert p.sensor_roi == FULL and p.resolution == (512, 512)
+    assert p.pixel_size_m == pytest.approx(16e-6)
+    with pytest.raises(RunFieldRefused):
+        p.set_binning(2)
+    assert p.sensor_roi == FULL                 # a refused value changes nothing
+    assert "SENSOR_PIXEL_SIZE_M" not in payload_view(p)
+
+
+def test_scanner_declares_binned_images():
+    cp = AndorParams()
+    cp.set_binning(4)
+    sc = _scanner(cp)
+    sc.prepare_image_array()
+    assert sc.images.shape == (3, 128, 128)

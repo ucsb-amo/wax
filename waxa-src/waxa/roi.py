@@ -333,6 +333,27 @@ def pick_roi(run_id, server_talk=None, file_path=None, initial_roi=None,
     return [int(roix[0]), int(roix[1])], [int(roiy[0]), int(roiy[1])]
 
 
+def file_binning(file_path):
+    """(hbin, vbin) of a run's images from its recorded sensor_roi; (1, 1) for a
+    camera or a file that records none."""
+    try:
+        with h5py.File(file_path, 'r', locking=False) as f:
+            roi = np.ravel(f['camera_params']['sensor_roi'][()])
+        hbin, vbin = int(roi[4]), int(roi[5])
+    except Exception:
+        return 1, 1
+    return max(1, hbin), max(1, vbin)
+
+
+def rescale_range(bounds, from_bin, to_bin):
+    """A [start, end) pixel range at one binning, at another. Rounded outward,
+    so a coarser range covers the finer one."""
+    if from_bin == to_bin or all(int(v) == -1 for v in bounds):
+        return list(bounds)
+    return [int(bounds[0]) * from_bin // to_bin,
+            -(-int(bounds[1]) * from_bin // to_bin)]
+
+
 class ROI():
     def __init__(self,
                  run_id=0,
@@ -362,6 +383,7 @@ class ROI():
         self._images = images
         self._imaging_type = imaging_type
         self._n_pwa_per_shot = n_pwa_per_shot
+        self._binning_cache = None
         # Populated when a suggestion is computed; kept so callers (and the
         # headless roi_id='auto' path) can inspect the QC.
         self.auto_roi_result = None
@@ -600,6 +622,21 @@ class ROI():
             pass
         self._update_excel()
 
+    def _binning(self):
+        """(hbin, vbin) of this run's images; (1, 1) without a run (liveOD's
+        default ROI, run_id 0)."""
+        if not self.run_id:
+            return 1, 1
+        if self._binning_cache is None:
+            fpath = self._current_file_path
+            if fpath is None:
+                try:
+                    fpath, _ = self.server_talk.get_data_file(self.run_id)
+                except Exception:
+                    return 1, 1
+            self._binning_cache = file_binning(fpath)
+        return self._binning_cache
+
     def get_image_size(self):
         """Gets the size in pixels of the images (horizontal, vertical) in this run.
 
@@ -654,6 +691,10 @@ class ROI():
             with h5py.File(fpath, 'r', locking=False) as f:
                 roix = f.attrs['roix']
                 roiy = f.attrs['roiy']
+            if run_id != self.run_id:
+                # another run's box, in that run's pixels
+                (h0, v0), (h1, v1) = file_binning(fpath), self._binning()
+                roix, roiy = rescale_range(roix, h0, h1), rescale_range(roiy, v0, v1)
             self.roix = roix
             self.roiy = roiy
             if printouts: print(f"ROI loaded from run {run_id}.")
@@ -683,6 +724,10 @@ class ROI():
             self.key = key
             self.roix = [ keymatch['roix0'].values[0], keymatch['roix1'].values[0] ]
             self.roiy = [ keymatch['roiy0'].values[0], keymatch['roiy1'].values[0] ]
+            # the spreadsheet holds unbinned pixels
+            hbin, vbin = self._binning()
+            self.roix = rescale_range(self.roix, 1, hbin)
+            self.roiy = rescale_range(self.roiy, 1, vbin)
             return True
         else:
             if printouts: print(f"ROI with key {key} does not exist.")
@@ -761,7 +806,9 @@ class ROI():
 
         # Read the excel file
         df = pd.read_excel(self.server_talk.roi_csv_path)
-        new_values = [*self.roix, *self.roiy]
+        # kept in unbinned pixels, like every row of the spreadsheet
+        hbin, vbin = self._binning()
+        new_values = [*rescale_range(self.roix, hbin, 1), *rescale_range(self.roiy, vbin, 1)]
 
         # Check if the label exists
         if key in df.iloc[:, 0].values:
