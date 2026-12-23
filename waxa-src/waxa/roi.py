@@ -333,6 +333,9 @@ def pick_roi(run_id, server_talk=None, file_path=None, initial_roi=None,
     return [int(roix[0]), int(roix[1])], [int(roiy[0]), int(roiy[1])]
 
 
+UNBINNED = (1, 1)
+
+
 def file_binning(file_path):
     """(hbin, vbin) of a run's images from its recorded sensor_roi; (1, 1) for a
     camera or a file that records none."""
@@ -341,17 +344,23 @@ def file_binning(file_path):
             roi = np.ravel(f['camera_params']['sensor_roi'][()])
         hbin, vbin = int(roi[4]), int(roi[5])
     except Exception:
-        return 1, 1
+        return UNBINNED
     return max(1, hbin), max(1, vbin)
 
 
-def rescale_range(bounds, from_bin, to_bin):
-    """A [start, end) pixel range at one binning, at another. Rounded outward,
-    so a coarser range covers the finer one."""
+def _rescale_range(bounds, from_bin, to_bin):
     if from_bin == to_bin or all(int(v) == -1 for v in bounds):
         return list(bounds)
     return [int(bounds[0]) * from_bin // to_bin,
             -(-int(bounds[1]) * from_bin // to_bin)]
+
+
+def rescale_box(roix, roiy, from_binning, to_binning):
+    """(roix, roiy) in the pixels of one (hbin, vbin), in those of another.
+    Rounded outward, so a coarser box covers the finer one; the blank box
+    [-1, -1] stays blank."""
+    return (_rescale_range(roix, from_binning[0], to_binning[0]),
+            _rescale_range(roiy, from_binning[1], to_binning[1]))
 
 
 class ROI():
@@ -626,14 +635,14 @@ class ROI():
         """(hbin, vbin) of this run's images; (1, 1) without a run (liveOD's
         default ROI, run_id 0)."""
         if not self.run_id:
-            return 1, 1
+            return UNBINNED
         if self._binning_cache is None:
             fpath = self._current_file_path
             if fpath is None:
                 try:
                     fpath, _ = self.server_talk.get_data_file(self.run_id)
                 except Exception:
-                    return 1, 1
+                    return UNBINNED
             self._binning_cache = file_binning(fpath)
         return self._binning_cache
 
@@ -693,8 +702,7 @@ class ROI():
                 roiy = f.attrs['roiy']
             if run_id != self.run_id:
                 # another run's box, in that run's pixels
-                (h0, v0), (h1, v1) = file_binning(fpath), self._binning()
-                roix, roiy = rescale_range(roix, h0, h1), rescale_range(roiy, v0, v1)
+                roix, roiy = rescale_box(roix, roiy, file_binning(fpath), self._binning())
             self.roix = roix
             self.roiy = roiy
             if printouts: print(f"ROI loaded from run {run_id}.")
@@ -722,12 +730,10 @@ class ROI():
         if np.any(keymatch):
             if printouts: print(f"ROI {key} found.")
             self.key = key
-            self.roix = [ keymatch['roix0'].values[0], keymatch['roix1'].values[0] ]
-            self.roiy = [ keymatch['roiy0'].values[0], keymatch['roiy1'].values[0] ]
+            roix = [ keymatch['roix0'].values[0], keymatch['roix1'].values[0] ]
+            roiy = [ keymatch['roiy0'].values[0], keymatch['roiy1'].values[0] ]
             # the spreadsheet holds unbinned pixels
-            hbin, vbin = self._binning()
-            self.roix = rescale_range(self.roix, 1, hbin)
-            self.roiy = rescale_range(self.roiy, 1, vbin)
+            self.roix, self.roiy = rescale_box(roix, roiy, UNBINNED, self._binning())
             return True
         else:
             if printouts: print(f"ROI with key {key} does not exist.")
@@ -807,8 +813,8 @@ class ROI():
         # Read the excel file
         df = pd.read_excel(self.server_talk.roi_csv_path)
         # kept in unbinned pixels, like every row of the spreadsheet
-        hbin, vbin = self._binning()
-        new_values = [*rescale_range(self.roix, hbin, 1), *rescale_range(self.roiy, vbin, 1)]
+        roix, roiy = rescale_box(self.roix, self.roiy, self._binning(), UNBINNED)
+        new_values = [*roix, *roiy]
 
         # Check if the label exists
         if key in df.iloc[:, 0].values:

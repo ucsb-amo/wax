@@ -336,9 +336,10 @@ def test_set_binning_sets_area_resolution_and_effective_pixel(capsys):
     p.prepare_for_run()
     assert p.sensor_roi == FULL and p.resolution == (512, 512)
     assert p.pixel_size_m == pytest.approx(16e-6)
-    with pytest.raises(RunFieldRefused):
-        p.set_binning(2)
-    assert p.sensor_roi == FULL                 # a refused value changes nothing
+    for bad in (2, 4.5, None):
+        p.set_binning(bad)
+        with pytest.raises(RunFieldRefused):
+            p.prepare_for_run()
     assert "SENSOR_PIXEL_SIZE_M" not in payload_view(p)
 
 

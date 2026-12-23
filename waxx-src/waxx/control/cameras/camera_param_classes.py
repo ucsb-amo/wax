@@ -328,9 +328,8 @@ class AndorParams(CameraParams):
         # The TTL line wired to this camera's trigger input: a ttl_frame
         # attribute name or the TTL object (see _set_trigger_ttl).
         _set_trigger_ttl(self, trigger_ttl)
-        # The pixel of the image: the sensor's 16 um times the binning
-        # (prepare_for_run derives it from sensor_roi), so that everything that
-        # scales by pixel_size_m / magnification is right for a binned run.
+        # One pixel of the image: prepare_for_run multiplies in the binning, so
+        # what scales by pixel_size_m / magnification is right for a binned run.
         self.pixel_size_m = self.SENSOR_PIXEL_SIZE_M
         self.magnification = magnification
         self.exposure_delay = 0. # needs to be updated from docs
@@ -354,10 +353,10 @@ class AndorParams(CameraParams):
         self.baseline_clamp = baseline_clamp   # 1 on, 0 off (SDK SetBaselineClamp)
         # Run-owned fields (2026-09-26), recorded with every run and applied by
         # liveOD at run start.  Runs accept only these values for now:
-        # external trigger, no frame transfer, full frame at bin 1 (or 4x4, see
-        # set_binning).  sensor_roi
-        # is (hstart, hend, vstart, vend, hbin, vbin), 0-based, end-exclusive,
-        # in unbinned sensor pixels (pylablib's setup_image_mode convention).
+        # external trigger, no frame transfer, full frame at bin 1 or 4x4
+        # (set_binning).  sensor_roi is (hstart, hend, vstart, vend, hbin,
+        # vbin), 0-based, end-exclusive, in unbinned sensor pixels (pylablib's
+        # setup_image_mode convention).
         # Never None: h5py cannot store None and the value would silently be
         # missing from the file.  prepare_for_run() checks them.
         self.trigger_mode = trigger_mode
@@ -399,8 +398,8 @@ class AndorParams(CameraParams):
             self.exposure_time = self.__exposure_time_dispersive__
             self.gain = self.__em_gain_dispersive
 
-    def set_binning(self, binning=1):
-        """Opt this run in to on-chip binning of the full frame: 4 = 4x4.
+    def set_binning(self, binning):
+        """Bin this run's images on the camera chip: 4 = 4x4, 1 = off.
 
         In the experiment's prepare(), before finish_prepare():
         ``self.camera_params.set_binning(4)``.  It lasts for that run; the next
@@ -410,22 +409,11 @@ class AndorParams(CameraParams):
         are 128 x 128, and the counts per pixel are 16x higher at the same light
         and EM gain, so lower the gain or the light (nothing here does).  ROIs
         drawn on full-resolution images are in full-resolution pixels.
-        """
-        b = _as_int("binning", binning)
-        rows, cols = self.DETECTOR_SHAPE
-        roi = (0, cols, 0, rows, b, b)
-        check_andor_run_fields("ext", 0, roi, purpose="run",
-                               detector_shape=self.DETECTOR_SHAPE)
-        self.sensor_roi = roi
-        self._derive_from_sensor_roi()
 
-    def _derive_from_sensor_roi(self):
-        self.resolution = roi_resolution(self.sensor_roi)
-        hbin, vbin = self.sensor_roi[4:]
-        if hbin != vbin:
-            raise RunFieldRefused("sensor_roi", self.sensor_roi,
-                                  "the analysis has one pixel size: bin both axes alike")
-        self.pixel_size_m = self.SENSOR_PIXEL_SIZE_M * hbin
+        prepare_for_run (in finish_prepare) checks the value and derives the
+        image and pixel size from it.
+        """
+        self.sensor_roi = full_frame_roi(self.DETECTOR_SHAPE, binning)
 
     def prepare_for_run(self):
         """Normalise and check the run-owned fields, then derive resolution and
@@ -448,13 +436,14 @@ class AndorParams(CameraParams):
         if clamp not in (0, 1):
             raise RunFieldRefused("baseline_clamp", clamp, "must be 0 (off) or 1 (on)")
         self.baseline_clamp = clamp
-        self._derive_from_sensor_roi()
-        n_sum = self.sensor_roi[4] * self.sensor_roi[5]
-        if n_sum > 1 and getattr(self, "gain", 0) > self.BINNED_EM_GAIN_WARN:
-            print(f"!! {self.key or 'andor'}: {self.sensor_roi[4]}x{self.sensor_roi[5]} binning "
-                  f"at EM gain {self.gain:g}: each pixel holds {n_sum}x the counts. At the "
-                  f"usual imaging light (amp 0.2, 10 us, gain 300) that is above the 16-bit "
-                  f"limit of 65535 and the images saturate; use a lower EM gain or less light.")
+        binning = self.sensor_roi[4]                    # the same on both axes
+        self.resolution = roi_resolution(self.sensor_roi)
+        self.pixel_size_m = self.SENSOR_PIXEL_SIZE_M * binning
+        if binning > 1 and getattr(self, "gain", 0) > self.BINNED_EM_GAIN_WARN:
+            print(f"!! {self.key or 'andor'}: {binning}x{binning} binning at EM gain "
+                  f"{self.gain:g}: each pixel holds {binning**2}x the counts. At the usual "
+                  f"imaging light (amp 0.2, 10 us, gain 300) that is above the 16-bit limit "
+                  f"of 65535 and the images saturate; use a lower EM gain or less light.")
 
 class APDParams(AndorParams):
     """The APD that shares the Andor imaging port.

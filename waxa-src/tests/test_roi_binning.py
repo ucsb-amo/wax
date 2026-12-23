@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from waxa.roi import ROI, file_binning, rescale_range
+from waxa.roi import ROI, UNBINNED, file_binning, rescale_box
 
 
 def _run_file(path, binning, roi=None, side=512):
@@ -25,10 +25,11 @@ class Talk:
 
 
 def test_rescale_rounds_outward_and_keeps_the_blank_box():
-    assert rescale_range([9, 21], 1, 4) == [2, 6]
-    assert rescale_range([2, 6], 4, 1) == [8, 24]
-    assert rescale_range([-1, -1], 1, 4) == [-1, -1]
-    assert rescale_range([9, 21], 1, 1) == [9, 21]
+    b4 = (4, 4)
+    assert rescale_box([9, 21], [8, 16], UNBINNED, b4) == ([2, 6], [2, 4])
+    assert rescale_box([2, 6], [2, 4], b4, UNBINNED) == ([8, 24], [8, 16])
+    assert rescale_box([-1, -1], [-1, -1], UNBINNED, b4) == ([-1, -1], [-1, -1])
+    assert rescale_box([9, 21], [8, 16], b4, b4) == ([9, 21], [8, 16])
 
 
 def test_a_file_without_the_field_is_unbinned(tmp_path):
