@@ -496,6 +496,8 @@ class CameraHost:
         if self._started or self._shut:
             return
         kw = dict(policy="persistent", allow_v1=False, write_policy=self._write_policy)
+        if getattr(self.config, "camera_host_views", False):
+            kw["views"] = True          # small pictures for viewers on other PCs
         try:
             core = self._core_factory(self.server_id, **kw)
         except Exception as exc:

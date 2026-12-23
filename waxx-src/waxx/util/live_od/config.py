@@ -83,6 +83,10 @@ class LiveODConfig:
     # cameras (host mode only). Empty: only this PC may. Never names, relinquish
     # or anything else; a run's lock and a run's stream still refuse them.
     camera_host_snap_from: tuple = ()
+    # True: viewers on other PCs get a small picture and exact numbers of each frame
+    # (GET_VIEW) instead of the raw frame (host mode only). Snaps, runs and scripts
+    # keep raw frames. Read once, when the window starts.
+    camera_host_views: bool = False
     # Lab rules on top of a camera category's own, {category name: (schema.Constraint, ...)},
     # e.g. a readout-clock combination a sensor cannot read out. Passed explicitly
     # (and logged when the host starts), never registered as an import side effect.

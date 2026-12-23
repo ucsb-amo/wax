@@ -450,3 +450,118 @@ def test_bridge_emits_snapshots_on_the_gui_thread(env, app):
         bridge.close()
         sip.delete(bridge)
         app.processEvents()
+
+
+# ----------------------------------------------------------------------
+# small pictures for viewers on other PCs (LiveODConfig.camera_host_views)
+# ----------------------------------------------------------------------
+
+def _entry(host):
+    from beacon.camera.directory import CameraEntry
+    return CameraEntry(camera_id=CID, category="basler_usb", serial="s1", name="", model="F",
+                       server_id=host.server_id, host="127.0.0.1", port=host.core.port,
+                       state="closed", holder=None, protocol="v2", server_ids=(host.server_id,))
+
+
+def _streaming_host(env, cams=(BASLER,), **cfg_kw):
+    import dataclasses
+    import numpy as np
+    from waxx.util.live_od.config import LiveODConfig
+    fakes = Fakes(cam_b=dict(shape=(120, 192), cycle_s=0.02))
+
+    def factory(spec):
+        fb = fakes(spec)
+        plain = fb.retrieve
+        fb.retrieve = lambda t: [dataclasses.replace(f, image=f.image.astype(np.uint8))
+                                 for f in plain(t)]
+        return fb
+    host = h.make_host(LiveODConfig(camera_params_list=list(cams), **cfg_kw), factory, serve=True)
+    env["hosts"].append(host)
+    host.start()
+    host.start_stream("cam_b")
+    wait_for(lambda: fakes.get("cam_b") is not None and fakes["cam_b"].acquiring)
+    return host, fakes
+
+
+VIEW = {"rev": 1, "picture": {"out": [96, 60]},
+        "numbers": {"roi": [0, 0, 10, 10], "sat_bar": True}}
+
+
+def test_small_pictures_are_off_unless_the_config_asks(env):
+    from beacon.camera.stream import CameraStream
+    host, _ = _streaming_host(env)
+    with CameraStream(_entry(host), label="t") as cam:
+        assert not cam.supports("GET_VIEW")
+        assert cam.latest(timeout=5).image.shape == (120, 192)
+
+
+def test_viewers_get_small_pictures_and_scripts_still_get_raw_frames(env):
+    from beacon.camera.stream import CameraStream
+    host, _ = _streaming_host(env, camera_host_views=True)
+    with CameraStream(_entry(host), label="t") as cam:
+        assert cam.supports("GET_VIEW")
+        head, view, bufs = cam.view(VIEW, 0, 2.0)
+        raw = cam.raw_frame(head["seq"], head["instance"])
+        assert view["numbers"]["count"] == float(raw.image[:10, :10].sum())
+        assert bufs and bufs[0].nbytes < raw.image.nbytes
+        assert cam.latest(timeout=5).image.shape == (120, 192)
+
+
+def test_a_viewer_with_small_pictures_costs_a_run_no_frame(env):
+    from beacon.camera.stream import CameraStream
+    host, fakes = _streaming_host(env, camera_host_views=True)
+    n, got, stop = 12, [], threading.Event()
+
+    def watch():
+        with CameraStream(_entry(host), label="t") as cam:
+            after = 0
+            while not stop.is_set():
+                try:
+                    r = cam.view(VIEW, after, 0.2)
+                except Exception as exc:
+                    got.append(repr(exc))
+                    return
+                if r is not None:
+                    after = int(r[0]["seq"])
+                    got.append((r[0]["source"], after))
+    t = threading.Thread(target=watch, daemon=True)
+    t.start()
+    try:
+        wait_for(lambda: got)
+        host.begin_run("tok", "cam_b", True, camera_params=basler_params())
+        host.note_run_id("tok", 7)
+        host.arm_run("tok", basler_params(), n).result(5)
+        sink = host._runs["tok"].sink
+        for i in range(n):
+            fakes["cam_b"].trigger()
+            wait_for(lambda: sink.accepted == i + 1, what=f"run frame {i + 1}")
+        wait_for(lambda: any(g[0] == "run" for g in got), what="a run frame at the viewer")
+        assert sink.counts()["accepted"] == n and sink.counts()["foreign"] == 0
+        assert not [g for g in got if isinstance(g, str)]
+        host.end_run("tok")
+    finally:
+        stop.set()
+        t.join(5)
+
+
+def test_a_run_takes_full_frames_of_its_own_camera_only(env):
+    """A camera that is only watched during another camera's run is sent small, and
+    none of its frames reach the run (so none reach liveOD's shot images)."""
+    from beacon.camera.stream import CameraStream
+    host, fakes = _streaming_host(env, cams=(BASLER, ANDOR), camera_host_views=True)
+    n = 4
+    with CameraStream(_entry(host), label="t") as cam:
+        host.begin_run("tok", "cam_a", True, camera_params=andor_params())
+        host.note_run_id("tok", 7)
+        host.arm_run("tok", andor_params(), n).result(5)
+        sink, after = host._runs["tok"].sink, 0
+        for i in range(n):
+            fakes["cam_a"].trigger()
+            wait_for(lambda: sink.accepted == i + 1, what=f"run frame {i + 1}")
+            head, view, bufs = cam.view(VIEW, after, 2.0)
+            assert head["seq"] > after and head["source"] == "live"
+            assert sum(b.nbytes for b in bufs) < 120 * 192
+            after = int(head["seq"])
+        time.sleep(0.2)                         # cam_b keeps streaming
+        assert sink.counts()["accepted"] == n and sink.counts()["foreign"] == 0
+        host.end_run("tok")
