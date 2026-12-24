@@ -29,7 +29,7 @@ log = logging.getLogger(__name__)
 #: Names that make a job cold when its prepare / build / __init__ calls them
 #: (hardware or shared lab state touched before GO).
 WARM_DENY_NAMES = ("_announce_to_monitor", "announce_run", "withdraw_run", "picomotor",
-                   "stage_dev", "objective_stage")
+                   "stage_dev", "objective_stage", "open_resource", "resourcemanager")
 
 #: The methods whose calls decide a job's warm eligibility (they run before GO).
 _PRE_GO_METHODS = ("prepare", "build", "__init__", "finish_prepare")

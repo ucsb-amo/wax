@@ -57,10 +57,12 @@ import threading
 
 from artiq.coredevice.comm_kernel import CommKernel
 from artiq.coredevice.core import Core as _ArtiqCore
+from artiq.compiler.targets import RunTool
 from artiq.language.core import rpc
 
-from waxx.util.device_state import claim_overlap, queue_gate
+from waxx.util.device_state import claim_overlap, prepare_guard, queue_gate
 
+prepare_guard.trusted(RunTool.__enter__)    # the compiler's linker, run before GO
 
 _contact_lock = threading.Lock()
 _contact = {"taken": False}

@@ -24,6 +24,7 @@ from waxx.base.shot_data_queue import ShotDataQueue, NO_PUT_DATA
 from waxx.control.misc.oscilloscopes import ScopeData
 from waxx.util.artiq.async_print import aprint
 from waxx.util import console
+from waxx.util.device_state import prepare_guard
 
 RPC_DELAY = 10.e-3
 
@@ -541,6 +542,7 @@ class Expt(Scanner, Dealer, Scribe):
             print(f"[LiveOD] note: could not read the start time {dt_str!r} from "
                   f"liveOD's reply ({e!r}); keeping this process's.")
 
+    @prepare_guard.trusted
     def _reserve_warm_run(self):
         """Warm launch, end of finish_prepare_wax: ask liveOD whether this run
         could start (RESERVE_RUN: creates nothing -- no run id, no file, no
@@ -576,6 +578,7 @@ class Expt(Scanner, Dealer, Scribe):
         import atexit
         atexit.register(self._release_reservation)
 
+    @prepare_guard.trusted
     def _release_reservation(self):
         """atexit: a reservation the claim never used goes back. Never raises."""
         reservation, self._reservation = self._reservation, None

@@ -59,6 +59,8 @@ import sys
 import threading
 import time
 
+from waxx.util.device_state import prepare_guard
+
 #: The environment variable of a warm launch (set ONLY by the queue's warm
 #: launches; read and popped at first read).
 WARM_ENV = "WAXX_QUEUE_WARM"
@@ -189,6 +191,7 @@ def _transport():
     return t
 
 
+@prepare_guard.trusted
 def _ask(stage: str, manifest: list | None = None) -> dict | None:
     """One warm request; the reply dict, or None (no queue / no answer)."""
     t = _transport()
@@ -512,6 +515,7 @@ def ensure_go() -> None:
         return
     if not _state["hello"]:
         hello()
+    prepare_guard.check()
     need_ready = not _state["ready_sent"]
     manifest = None
     now_s = _monotonic
@@ -558,6 +562,8 @@ def ensure_go() -> None:
         if reply.get("abort"):
             _stand_down(str(reply.get("abort")))
         if reply.get("go"):
+            prepare_guard.check()                      # a thread may have acted while it waited
+            prepare_guard.disarm()
             raised = _raise_own_priority()
             with _lock:
                 _state["go"] = {"job": _state["job"], "reset_count": reply.get("reset_count"),
@@ -586,6 +592,7 @@ def _reset_for_tests() -> None:
         _loaded.clear()
         _skipped.clear()
         _remote_drives.clear()
+    prepare_guard.disarm()
 
 
 # A warm process records from its first import of this module (as early as
@@ -596,3 +603,6 @@ if os.environ.get(WARM_ENV):
         _start_recording()
     except Exception:                                 # noqa: BLE001
         pass
+    # not in a try: a warm process that cannot be kept off the lab must not go on
+    # (it exits before GO and its job runs cold)
+    prepare_guard.arm(_ManifestFilter().keep, is_network_path)

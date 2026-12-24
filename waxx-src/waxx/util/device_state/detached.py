@@ -424,6 +424,11 @@ def _start_job(job: dict, now: float | None = None):
 
 def _launcher_main() -> None:
     """The launcher process (see the module docstring)."""
+    # A warm launch's variable is in this process's environment too (the command
+    # inherits it), so importing the package armed the guard HERE.  This process
+    # only starts the command; the command arms its own.
+    from waxx.util.device_state import prepare_guard  # noqa: PLC0415
+    prepare_guard.disarm()
     try:
         child = _start_job(json.loads(sys.stdin.readline()))
     except Exception as exc:                          # noqa: BLE001
