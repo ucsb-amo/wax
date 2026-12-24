@@ -301,6 +301,11 @@ class AndorParams(CameraParams):
     # light - dark summed 4x4 peaks at ~1.0e5 counts at gain 300, ~3.3e4 at 100
     BINNED_EM_GAIN_WARN = 100
     SENSOR_PIXEL_SIZE_M = 16.e-6                      # DU897, one unbinned pixel
+    # s: the wait between images set_binning chooses, by binning.  4x4 needs
+    # 8.94 ms from trigger to trigger (readout 5.07 + keep-clean 3.86 ms); no
+    # frames lost at 10 to 30 ms, #104962, 2026-12-23.  Good for exposures up
+    # to 3 ms.  A binning not listed keeps the configured (full-image) wait.
+    BINNED_IMAGE_WAIT = {4: 12.e-3}
 
     # DO NOT ASSIGN DEFAULT PARAMETERS HERE -- INSTEAD ASSIGN THEM IN kexp.config.camera_id!
     def __init__(self,
@@ -383,6 +388,8 @@ class AndorParams(CameraParams):
         # DO NOT ASSIGN DEFAULT PARAMETERS HERE -- INSTEAD ASSIGN THEM IN kexp.config.camera_id!
         self.t_light_only_image_delay = t_light_only_image_delay
         self.t_dark_image_delay = t_dark_image_delay
+        self._full_image_waits = {"t_light_only_image_delay": t_light_only_image_delay,
+                                  "t_dark_image_delay": t_dark_image_delay}
 
     def select_imaging_type(self,imaging_type):
         if imaging_type == img_types.ABSORPTION:
@@ -410,10 +417,19 @@ class AndorParams(CameraParams):
         and EM gain, so lower the gain or the light (nothing here does).  ROIs
         drawn on full-resolution images are in full-resolution pixels.
 
+        The smaller image reads out faster, so the waits between the images
+        (t_light_only_image_delay, t_dark_image_delay) become the shorter ones
+        of BINNED_IMAGE_WAIT; 1 puts the configured waits back.  A wait the
+        experiment sets by hand, before or after this call, is kept.
+
         prepare_for_run (in finish_prepare) checks the value and derives the
         image and pixel size from it.
         """
         self.sensor_roi = full_frame_roi(self.DETECTOR_SHAPE, binning)
+        for name, full_wait in self._full_image_waits.items():
+            chosen_here = (full_wait, *self.BINNED_IMAGE_WAIT.values())
+            if getattr(self, name) in chosen_here:      # not set by hand
+                setattr(self, name, self.BINNED_IMAGE_WAIT.get(binning, full_wait))
 
     def prepare_for_run(self):
         """Normalise and check the run-owned fields, then derive resolution and
@@ -490,6 +506,9 @@ class APDParams(AndorParams):
         super().__init__(resolution=(1,1,), **kwargs)
         self.camera_type = "apd"
         self.optical_path_key = "andor"
+
+    def set_binning(self, binning):
+        """No-op: the APD has no pixels, and keeps its own waits."""
 
     def prepare_for_run(self):
         """No-op: the APD takes no frames, nothing applies the Andor's run

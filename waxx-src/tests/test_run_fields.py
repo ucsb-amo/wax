@@ -343,6 +343,36 @@ def test_set_binning_sets_area_resolution_and_effective_pixel(capsys):
     assert "SENSOR_PIXEL_SIZE_M" not in payload_view(p)
 
 
+def _waits(p):
+    return p.t_light_only_image_delay, p.t_dark_image_delay
+
+
+def test_set_binning_chooses_the_wait_and_a_hand_set_one_wins():
+    p = AndorParams(t_light_only_image_delay=30.e-3, t_dark_image_delay=31.e-3)
+    assert _waits(p) == (30.e-3, 31.e-3)            # untouched without set_binning
+    p.set_binning(4)
+    assert _waits(p) == (12.e-3, 12.e-3)
+    p.set_binning(1)
+    assert _waits(p) == (30.e-3, 31.e-3)
+    p.set_binning(2)                                # refused later; never a short wait
+    assert _waits(p) == (30.e-3, 31.e-3)
+
+    p.t_dark_image_delay = 20.e-3                   # by hand before ...
+    p.set_binning(4)
+    assert _waits(p) == (12.e-3, 20.e-3)
+    p.t_light_only_image_delay = 15.e-3             # ... and after
+    p.prepare_for_run()
+    assert _waits(p) == (15.e-3, 20.e-3)
+    assert "_full_image_waits" not in payload_view(p)
+
+
+def test_set_binning_leaves_the_apd_alone():
+    apd = APDParams(t_light_only_image_delay=50.e-3, t_dark_image_delay=50.e-3)
+    apd.set_binning(4)
+    assert _waits(apd) == (50.e-3, 50.e-3)
+    assert apd.sensor_roi == FULL and apd.resolution == (1, 1)
+
+
 def test_scanner_declares_binned_images():
     cp = AndorParams()
     cp.set_binning(4)
