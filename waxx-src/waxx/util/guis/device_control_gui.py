@@ -2,6 +2,7 @@ import logging
 import socket
 import threading
 from collections import deque
+from types import SimpleNamespace
 from typing import Dict, Any
 from PyQt6.QtWidgets import (
     QApplication, QFrame, QMainWindow, QTabWidget, QWidget, QVBoxLayout,
@@ -67,6 +68,7 @@ STATUS_POLL_S = 1.0                  # monitor status poll
 STATUS_RETRY_S = 2.0                 # back-off after a failed status poll
 RECONCILE_MS = 10000                 # periodic full-snapshot safety reconcile
 STALE_WIDGET_RETRY_MS = 500          # re-sync a widget skipped while it was busy
+SAVED_DEFAULTS_POLL_MS = 2000        # has the saved params file changed?
 TELEMETRY_PULL_MS = 1000             # measured values into the cards and the strip
 JOURNAL_LOAD_N = 1000                # server journal records the changes window loads
 
@@ -291,6 +293,14 @@ class DeviceWidget(QWidget):
             handler = getattr(self, "on_default_undo_clicked", None)
             if handler is not None:
                 handler()
+
+    # The host GUI's look at the saved params file (DeviceStateGUI.
+    # check_saved_defaults), so "default" fills in what is saved right now.
+    saved_defaults_check = None
+
+    def _check_saved_defaults(self) -> None:
+        if self.saved_defaults_check is not None:
+            self.saved_defaults_check()
 
 
 class DDSWidget(DeviceWidget):
@@ -533,6 +543,12 @@ class DDSWidget(DeviceWidget):
 
     # --- default / undo ------------------------------------------------------
 
+    def set_default_frame(self, dds_frame_obj) -> None:
+        """New defaults: what "default" fills in and its tooltip.  The fields,
+        and an edit in progress, stay as they are."""
+        self.dds_frame_obj = dds_frame_obj
+        self._refresh_default_tooltip()
+
     def _default_dds(self):
         """The ``_id`` frame object for this channel, or None."""
         if self.dds_frame_obj is not None and hasattr(self.dds_frame_obj, self.device_name):
@@ -577,6 +593,7 @@ class DDSWidget(DeviceWidget):
             self.update_default_button_state()
         else:
             # Reset to default values — mark as pending until Enter is pressed
+            self._check_saved_defaults()
             dds = self._default_dds()
             if dds is not None:
                 # Snapshot the pre-default state so undo restores exactly what
@@ -850,6 +867,7 @@ class DACWidget(DeviceWidget):
         self.voltage_spinbox.setDecimals(3)
         self.voltage_spinbox.setSuffix(" V")
         self.voltage_spinbox.setValue(self.device_config["voltage"])
+        self.prev_voltage = self.voltage_spinbox.value()    # undo works before the first update
         self.voltage_spinbox.lineEdit().returnPressed.connect(self.on_update_clicked)
         self.voltage_spinbox.valueChanged.connect(self.on_value_changed)
         wheel_needs_focus(self.voltage_spinbox)
@@ -888,6 +906,12 @@ class DACWidget(DeviceWidget):
 
     # --- default / undo ------------------------------------------------------
 
+    def set_default_frame(self, dac_frame_obj) -> None:
+        """New defaults: what "default" fills in and its tooltip.  The field,
+        and an edit in progress, stay as they are."""
+        self.dac_frame_obj = dac_frame_obj
+        self._refresh_default_tooltip()
+
     def _default_dac(self):
         if self.dac_frame_obj is not None and hasattr(self.dac_frame_obj, self.device_name):
             return vars(self.dac_frame_obj)[self.device_name]
@@ -914,6 +938,7 @@ class DACWidget(DeviceWidget):
             self._refresh_label_style()
         else:
             # Reset to default value — mark as pending until Enter is pressed
+            self._check_saved_defaults()
             dac = self._default_dac()
             if dac is not None:
                 self.voltage_spinbox.setValue(dac.v)
@@ -1636,6 +1661,10 @@ class DeviceStateGUI(QMainWindow):
     menu.  ``apd_stage=True`` adds the APD stage pill
     (:mod:`waxx.util.guis.apd_stage_pill`): the PDXC pickoff stage's position,
     from the PDXC server directly, with Move in / Move out.
+    ``saved_defaults`` (a :class:`waxx.util.guis.saved_defaults.SavedDefaults`
+    whose value has ``params``, ``dds`` and ``dac``) replaces the frames and
+    the composite params whenever the saved params file changes, so the
+    "default" buttons follow it without a restart.
 
     The run loops and the queue are the Monitor panel's
     (:mod:`waxx.util.guis.monitor_panel`), in the Server Dashboard.
@@ -1656,7 +1685,8 @@ class DeviceStateGUI(QMainWindow):
                   composite_telemetry=None,
                   composite_connections=None,
                   spot_finder_launcher=None,
-                  apd_stage=False):
+                  apd_stage=False,
+                  saved_defaults=None):
         super().__init__()
         self.config_data = {}
         self.device_widgets = {}
@@ -1667,6 +1697,7 @@ class DeviceStateGUI(QMainWindow):
 
         self.dds_frame_obj = dds_frame
         self.dac_frame_obj = dac_frame
+        self._saved_defaults = saved_defaults
         self._composite_devices = tuple(composite_devices or ())
         self._composite_params = composite_params
         self._composite_frames = composite_frames
@@ -1727,6 +1758,7 @@ class DeviceStateGUI(QMainWindow):
         self.setup_timer()          # periodic safety reconcile
         self.setup_status_checker()
         self._setup_telemetry()
+        self._setup_saved_defaults()
         self.running = False
 
     def setup_ui(self):
@@ -1750,6 +1782,14 @@ class DeviceStateGUI(QMainWindow):
         self.summary.show_device_requested.connect(self._show_composite_device)
         self.summary.clear_fence_requested.connect(self._clear_fence)
         central_widget_layout.addWidget(self.summary)
+
+        # Only when the saved params file cannot be used (check_saved_defaults).
+        self.defaults_warning = QLabel()
+        self.defaults_warning.setWordWrap(True)
+        self.defaults_warning.setStyleSheet(f"color: {theme.WARN};")
+        self.defaults_warning.setTextFormat(Qt.TextFormat.PlainText)
+        self.defaults_warning.hide()
+        central_widget_layout.addWidget(self.defaults_warning)
 
         # Create tab widget
         self.tab_widget = QTabWidget()
@@ -1944,6 +1984,7 @@ class DeviceStateGUI(QMainWindow):
                 log_line=self._record_line,
                 scenes=self._composite_scenes,
                 connections=self._composite_connections)
+            self.composite_panel.saved_defaults_check = self.check_saved_defaults
             self.composite_panel.set_config(self.config_data)
             self.composite_panel.hazards_changed.connect(self._refresh_summary)
             # Its connection bar goes in the status row: it matters on every tab.
@@ -2780,6 +2821,39 @@ class DeviceStateGUI(QMainWindow):
                            lambda reply: (self._changes_window.show_journal(reply)
                                           if self._changes_window is not None else None))
 
+    # --- saved defaults --------------------------------------------------------
+
+    def _setup_saved_defaults(self) -> None:
+        self._defaults_timer = QTimer(self)
+        self._defaults_timer.timeout.connect(self.check_saved_defaults)
+        if self._saved_defaults is not None:
+            self.check_saved_defaults()
+            self._defaults_timer.start(SAVED_DEFAULTS_POLL_MS)
+
+    def check_saved_defaults(self) -> None:
+        """Take new defaults from the saved params file if it changed.  Only
+        what the default buttons (and the Composite tab's checks) use changes:
+        nothing is sent and no field is touched."""
+        saved = self._saved_defaults
+        if saved is None:
+            return
+        if saved.check():
+            new = saved.value
+            self.dds_frame_obj, self.dac_frame_obj = new.dds, new.dac
+            for widget in self.device_widgets.values():
+                if isinstance(widget, DDSWidget):
+                    widget.set_default_frame(new.dds)
+                elif isinstance(widget, DACWidget):
+                    widget.set_default_frame(new.dac)
+            if self.composite_panel is not None:
+                self.composite_panel.set_params(
+                    new.params, SimpleNamespace(dds=new.dds, dac=new.dac))
+        text = (f'{saved.file_name} has an error ({saved.error}), so "default" still uses '
+                f"the values from before." if saved.error else "")
+        if text != self.defaults_warning.text():
+            self.defaults_warning.setText(text)
+            self.defaults_warning.setVisible(bool(text))
+
     def _setup_telemetry(self) -> None:
         self._telemetry_timer = QTimer(self)
         self._telemetry_timer.timeout.connect(self._pull_telemetry)
@@ -3224,6 +3298,7 @@ class DeviceStateGUI(QMainWindow):
                 ch = device_config["ch"]
 
                 widget = DDSWidget(device_name, device_config, self.dds_frame_obj, self)
+                widget.saved_defaults_check = self.check_saved_defaults
                 widget.value_changed.connect(self.on_device_value_changed)
                 widget.setup_step_sizes()
                 widget.set_tooltip(urukul_idx, ch)
@@ -3238,6 +3313,7 @@ class DeviceStateGUI(QMainWindow):
             placed = {}
             for device_name, device_config in self.config_data["dac"].items():
                 widget = DACWidget(device_name, device_config, step_size_controller=self, dac_frame_obj=self.dac_frame_obj)
+                widget.saved_defaults_check = self.check_saved_defaults
                 widget.value_changed.connect(self.on_device_value_changed)
                 widget.setup_step_sizes()
 
@@ -3304,9 +3380,10 @@ class DeviceStateGUI(QMainWindow):
             self.apd_stage_pill.shutdown()
         if self.composite_panel is not None:
             self.composite_panel.shutdown()
-        timer = getattr(self, "_telemetry_timer", None)
-        if timer is not None:
-            timer.stop()
+        for name in ("_telemetry_timer", "_defaults_timer"):
+            timer = getattr(self, name, None)
+            if timer is not None:
+                timer.stop()
         if self._telemetry is not None:
             self._telemetry.stop()
         for worker in list(self._workers):

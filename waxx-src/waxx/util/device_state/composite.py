@@ -613,10 +613,13 @@ class Buttons:
 
 @dataclass(frozen=True)
 class FieldRow:
-    """Field editors (spinbox / combo by kind) followed by op buttons."""
+    """Field editors (spinbox / combo by kind) followed by op buttons.
+    ``defaults``: names of fields (this row's or others) that a "Defaults"
+    button here fills together, each as its own ↺ does; it sends nothing."""
 
     fields: tuple
     ops: tuple = ()
+    defaults: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -891,7 +894,7 @@ class CompositeDevice:
             if isinstance(row, (Buttons, Menu)):
                 refs_ops = row.ops
             elif isinstance(row, FieldRow):
-                refs_ops, refs_fields = row.ops, row.fields
+                refs_ops, refs_fields = row.ops, (*row.fields, *row.defaults)
             elif isinstance(row, TableRow):
                 refs_ops = row.ops
                 if row.table not in table_names:

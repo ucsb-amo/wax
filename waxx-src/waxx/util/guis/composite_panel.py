@@ -1087,7 +1087,7 @@ class CompositeCard(QFrame):
             grid = self._form_grid(box)
             for j, name in enumerate(row.fields):
                 editor = _FieldEditor(d.key, d.get_field(name))
-                editor.set_default_source(self.ctx)
+                editor.set_default_source(self.default_ctx)
                 editor.edited.connect(self.refresh)
                 if row.ops:
                     first = row.ops[0]
@@ -1103,6 +1103,13 @@ class CompositeCard(QFrame):
                         ops.addWidget(self._op_button(key))
                     ops.addStretch(1)
                     grid.addLayout(ops, r, 2)
+                if row.defaults and j == min(1, len(row.fields) - 1):
+                    # under the ops when the row has a second line
+                    self.defaults_button = self._defaults_button(row.defaults)
+                    if j == 0 and row.ops:
+                        ops.insertWidget(len(row.ops), self.defaults_button)
+                    else:
+                        grid.addWidget(self.defaults_button, r, 2, Qt.AlignmentFlag.AlignLeft)
                 self._form_rows += 1
             msg = _small()
             msg.hide()
@@ -1112,7 +1119,7 @@ class CompositeCard(QFrame):
         elif isinstance(row, cmp.TableRow):
             table = _TableEditor(d.key, d.get_table(row.table))
             table.defaults_button.clicked.connect(
-                lambda _=False, t=table: t.set_rows(t.table.default_rows(self.ctx()), dirty=True))
+                lambda _=False, t=table: t.set_rows(t.table.default_rows(self.default_ctx()), dirty=True))
             table.edited.connect(self.refresh)
             self.tables[row.table] = table
             box.addWidget(table)
@@ -1205,6 +1212,26 @@ class CompositeCard(QFrame):
         tool.setMenu(menu)
         return tool
 
+    def _defaults_button(self, names: tuple) -> QPushButton:
+        """Fills several fields with their defaults; sends nothing."""
+        button = QPushButton("Defaults")
+        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        button.setStyleSheet(_button_css())
+        titles = ", ".join(self.device.get_field(n).title for n in names)
+        button.setToolTip(f"Fills in the saved defaults: {titles}.\nNothing is sent until you "
+                          f"press a button that sends them.")
+        button.clicked.connect(lambda _=False: self.fill_defaults(names))
+        return button
+
+    def fill_defaults(self, names) -> None:
+        ctx = self.default_ctx()
+        for name in names:
+            editor = self.editors[name]
+            value = editor.arg.default_value(ctx)
+            if value is not None:
+                editor.set_value(value, dirty=True)
+        self.refresh()
+
     def _op_button(self, key: str, main: bool = False, pill: bool = False) -> QPushButton:
         op = self.device.get_op(key)
         button = QPushButton(op.label)
@@ -1252,6 +1279,11 @@ class CompositeCard(QFrame):
 
     def ctx(self) -> cmp.Context:
         return self.panel.context(self.device.key, self.values() if self.editors else {})
+
+    def default_ctx(self) -> cmp.Context:
+        """For a default button: with the params saved right now."""
+        self.panel.check_saved_defaults()
+        return self.ctx()
 
     def highlight_fields(self, names, on: bool) -> None:
         for name in names:
@@ -1852,7 +1884,7 @@ class ScenesCard(QFrame):
                 grid.setColumnStretch(1, 1)
                 for r, f in enumerate(scene.fields):
                     editor = _FieldEditor(f"scene.{scene.key}", f)
-                    editor.set_default_source(lambda: self.panel.context(None, {}))
+                    editor.set_default_source(self._default_ctx)
                     editor.load_initial(self.panel.context(None, {}))
                     grid.addWidget(editor.label, r, 0)
                     grid.addWidget(editor, r, 1)
@@ -1887,6 +1919,10 @@ class ScenesCard(QFrame):
 
     def toggle_collapsed(self) -> None:
         self.set_collapsed(not self._collapsed)
+
+    def _default_ctx(self) -> cmp.Context:
+        self.panel.check_saved_defaults()
+        return self.panel.context(None, {})
 
     def values(self, scene: cmp.Scene) -> dict:
         return {f.name: self.editors[(scene.key, f.name)].value() for f in scene.fields}
@@ -2068,6 +2104,9 @@ class CompositePanel(QWidget):
         super().__init__(parent)
         self.params = params
         self.frames = frames
+        # Set by the host GUI: looks at the saved params file when a default
+        # button is pressed (and calls set_params if it changed).
+        self.saved_defaults_check: Callable[[], None] | None = None
         self.config: dict = {}
         self.device_state: dict = {}
         self.connections: dict = {}
@@ -2174,7 +2213,19 @@ class CompositePanel(QWidget):
                            host_state=host, telemetry=self.telemetry, trust=self.trust,
                            connections=self.connections)
 
+    def check_saved_defaults(self) -> None:
+        if self.saved_defaults_check is not None:
+            self.saved_defaults_check()
+
     # -- inputs from the host GUI -------------------------------------------------
+
+    def set_params(self, params, frames) -> None:
+        """New params and frames (the saved params file changed): the defaults,
+        checks and readbacks use them from here on.  Typed values stay, and
+        nothing is sent."""
+        self.params = params
+        self.frames = frames
+        self.request_refresh()
 
     def set_config(self, config: dict) -> None:
         self.config = config if config is not None else {}
