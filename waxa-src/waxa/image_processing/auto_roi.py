@@ -427,9 +427,11 @@ def _defect_indices(atoms, light, n_sample=DEFAULT_DEFECT_SHOTS,
         d = np.abs(np.subtract(atoms[i], light[i], dtype=np.float32))
         sigma = _mad_sigma(d, row_stride)
         if sigma <= 0:
-            return None
+            continue    # blank shot: says nothing about defects
         z = d / sigma
         worst = z if worst is None else np.minimum(worst, z, out=worst)
+    if worst is None:
+        return None
 
     candidate = worst > z_defect
     if not candidate.any():
