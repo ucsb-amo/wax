@@ -615,7 +615,8 @@ def rabi_oscillation_2d(ad,
 
     if plot_bool:
         idx = (rabi_frequencies_hz != None)
-        rabi_frequencies_hz[idx] = rabi_frequencies_hz[idx]/1.e3
+        rabi_frequencies_khz = rabi_frequencies_hz.copy()
+        rabi_frequencies_khz[idx] = rabi_frequencies_hz[idx]/1.e3
         if plot_figsize:
             rabi_fig = plt.figure(figsize=plot_figsize)
         else:
@@ -624,7 +625,7 @@ def rabi_oscillation_2d(ad,
         title += r"$f(t) = 0.5 \ \left[ B + A \exp(-t/\tau) \ \cos(\Omega t + \phi) \right]$\n"
         title += f"\nRabi frequency vs. {ad.xvarnames[0]}"
         plt.title(title)
-        plt.scatter(ad.xvars[0],rabi_frequencies_hz)
+        plt.scatter(ad.xvars[0],rabi_frequencies_khz)
         # plt.xlabel(f'{ad.xvars[0]*xvar0mult:{xvar0format}}')
         plt.xlabel(ad.xvarnames[0])
         plt.ylabel(r'Rabi frequency = $\Omega / 2 \pi$ (kHz)')
@@ -688,12 +689,15 @@ def magnetometry_1d(ad,F0=2.,mF0=0.,F1=1.,mF1=1.,
     rel_amps = [np.max(dist)-np.min(dist) for dist in sm_sum_ods]
 
     if detect_dips:
-        rel_amps = - rel_amps
+        rel_amps = - np.asarray(rel_amps)
     
-    peak_idx, _ = find_peaks(rel_amps,prominence=peak_prominence)
+    peak_idx, peak_prop = find_peaks(rel_amps,prominence=peak_prominence)
     x_peaks = ad.xvars[0][peak_idx]
-    if average_multiple_peaks:
-        x_peaks = np.average(x_peaks, weights=rel_amps[peak_idx])
+    if average_multiple_peaks and len(peak_idx):
+        # a dip is weighted by its depth, a peak by its height
+        weights = (peak_prop['prominences'] if detect_dips
+                   else np.asarray(rel_amps)[peak_idx])
+        x_peaks = np.average(x_peaks, weights=weights)
         x_peaks = np.array([x_peaks])
     if find_field:
         try:
@@ -722,9 +726,9 @@ def magnetometry_1d(ad,F0=2.,mF0=0.,F1=1.,mF1=1.,
         if B_measured:
             title += f"\nB = {B_measured:1.3f} G"
 
-    plt.title(title)
-    plt.tight_layout()
-    plt.show()
+        plt.title(title)
+        plt.tight_layout()
+        plt.show()
 
     return B_measured, x_peaks
 
