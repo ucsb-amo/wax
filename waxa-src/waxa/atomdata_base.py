@@ -899,8 +899,9 @@ class atomdata_base():
             keeps every `decimate_scope_data`-th sample.
         no_binning: bool
             If False (default), the OD of absorption images is computed from
-            the raw counts summed in 4x4 pixel blocks, and a warning says so.
-            If True, it is computed pixel by pixel. The frames (`images`,
+            the raw counts summed in 4x4 pixel blocks, and a warning says so;
+            negative OD is kept (USER 2026-12-23). If True, it is computed
+            pixel by pixel and OD < 0 is set to 0. The frames (`images`,
             `img_atoms`, ...) are the raw ones either way.
 
         Returns
@@ -1513,7 +1514,7 @@ class atomdata_base():
         """
         self.od_raw = compute_OD(self.img_atoms,self.img_light,self.img_dark,
                                  imaging_type=self._analysis_tags.imaging_type,
-                                 block=self._od_block())
+                                 block=self._od_block(), clip=self._no_binning)
 
     def _invalidate_od_raw(self):
         """Forget a materialized full-frame OD (it will be recomputed on demand)."""
@@ -1542,7 +1543,7 @@ class atomdata_base():
             return od_raw if self._lite else self.roi.crop(od_raw)
         if self._lite:
             od = compute_OD(self.img_atoms, self.img_light, self.img_dark,
-                            imaging_type=imaging_type, block=block)
+                            imaging_type=imaging_type, block=block, clip=self._no_binning)
             # Already the whole (cropped) frame, and small: keep it as od_raw.
             vars(self)['od_raw'] = od
             return od
@@ -1550,7 +1551,7 @@ class atomdata_base():
         yb, xb = y0 - y0 % block, x0 - x0 % block           # whole blocks
         wide = np.s_[..., yb:y1 + -y1 % block, xb:x1 + -x1 % block]
         od = compute_OD(self.img_atoms[wide], self.img_light[wide], self.img_dark[wide],
-                        imaging_type=imaging_type, block=block)
+                        imaging_type=imaging_type, block=block, clip=self._no_binning)
         return od[..., y0 - yb:y1 - yb, x0 - xb:x1 - xb].copy()
 
     def analyze_ods(self):

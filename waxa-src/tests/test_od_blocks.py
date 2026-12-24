@@ -78,7 +78,8 @@ def test_default_is_blocks_with_the_warning_and_no_binning_is_the_old_od(tmp_pat
     a, l, d = frames[0::3], frames[1::3], frames[2::3]
     (x0, x1), (y0, y1) = BOX
     assert np.array_equal(px.od, compute_OD(a, l, d)[:, y0:y1, x0:x1])
-    assert np.array_equal(ad.od, compute_OD(a, l, d, block=4)[:, y0:y1, x0:x1])
+    assert np.array_equal(ad.od, compute_OD(a, l, d, block=4, clip=False)[:, y0:y1, x0:x1])
+    assert ad.od.min() < 0 and px.od.min() == 0
     # same grid, same axes, same frames; the crop is that of the full frame
     assert ad.od.shape == px.od.shape and np.array_equal(ad.axis_x, px.axis_x)
     assert np.array_equal(ad.images, frames)
@@ -90,6 +91,14 @@ def test_default_is_blocks_with_the_warning_and_no_binning_is_the_old_od(tmp_pat
     def err(one):
         return abs(one.integrated_od.mean() / truth - 1)
     assert err(ad) < 0.5 * err(px)
+
+
+def test_clip_only_sets_negative_od_to_zero():
+    a, l, d = _frames()[0][:3]
+    for block in (1, 4):
+        kept = compute_OD(a, l, d, block=block, clip=False)
+        assert kept.min() < 0
+        assert np.array_equal(np.maximum(kept, 0), compute_OD(a, l, d, block=block))
 
 
 def test_a_slice_keeps_the_choice(tmp_path):
@@ -105,4 +114,5 @@ def test_not_binned_again_on_camera_binned_or_dispersive_images(tmp_path, capsys
     path = _run(tmp_path, _frames()[0], **kw)
     ad = _load(tmp_path, path)
     assert OD_BINNING_WARNING not in capsys.readouterr().out
-    assert np.array_equal(ad.od, _load(tmp_path, path, no_binning=True).od)
+    od = ad.od if "imaging_type" in kw else np.maximum(ad.od, 0)   # no_binning also clips
+    assert np.array_equal(od, _load(tmp_path, path, no_binning=True).od)

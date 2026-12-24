@@ -47,7 +47,7 @@ def spread_blocks(blocks, block, shape):
     py, px = shape
     return blocks[..., np.arange(py) // block, :][..., np.arange(px) // block]
 
-def compute_OD(atoms,light,dark,imaging_type=img.ABSORPTION,block=1):
+def compute_OD(atoms,light,dark,imaging_type=img.ABSORPTION,block=1,clip=True):
     '''
     From a list of images (length 3*n, where n is the number of runs), computes
     OD. Crops to a preset ROI based on in what stage of cooling the images were
@@ -71,6 +71,10 @@ def compute_OD(atoms,light,dark,imaging_type=img.ABSORPTION,block=1):
         its block), so pixel coordinates, the pixel size and sums over pixels
         mean the same as without it.
 
+    clip: bool
+        Set OD < 0 to 0 (absorption images). That turns the noise of an empty
+        background into a positive OD.
+
     Returns
     -------
     ODsraw: ArrayLike
@@ -80,7 +84,7 @@ def compute_OD(atoms,light,dark,imaging_type=img.ABSORPTION,block=1):
     if block > 1 and np.asarray(atoms).size:
         shape = np.shape(atoms)[-2:]
         od = compute_OD(*(sum_blocks(im, block) for im in (atoms, light, dark)),
-                        imaging_type=imaging_type)
+                        imaging_type=imaging_type, clip=clip)
         return spread_blocks(od, block, shape)
 
     dtype = atoms.dtype
@@ -105,7 +109,8 @@ def compute_OD(atoms,light,dark,imaging_type=img.ABSORPTION,block=1):
         OD = -np.log(It_over_I0,
                         out=np.zeros(atoms_only.shape, dtype=float), 
                         where= It_over_I0!=0)
-        OD[OD<0] = 0
+        if clip:
+            OD[OD<0] = 0
     else:
         OD = It_over_I0
 

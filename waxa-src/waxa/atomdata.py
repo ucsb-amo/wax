@@ -212,6 +212,7 @@ class atomdata(atomdata_base):
             self.img_dark,
             imaging_type=self._analysis_tags.imaging_type,
             block=self._od_block(),
+            clip=self._no_binning,
         )
 
     def analyze_ods(self):
