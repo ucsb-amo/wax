@@ -132,7 +132,7 @@ class DAC_CH():
             v_start (float): starting voltage (V).
             v_end (float): final voltage (V).
             n (int): number of steps.
-            tau (float): time constant (s), default t/3. Negative tau moves fast
+            tau (float): time constant (s), default -t/3. Negative tau moves fast
                 at the start and slows as it approaches v_end; Positive tau
                 flips the curvature (slow start, fast finish). Small |tau| is a
                 sharper corner; |tau| >> t is just a linear ramp, so use
