@@ -45,7 +45,7 @@ class AdjustSpec:
 
         The liveOD server ships all adjust values as floats over JSON. A param
         registered as an int must stay an int on the host, or the kernel-side
-        RPC (fetch_int32/fetch_int64) fails with a type mismatch.
+        RPC (fetch_int32s/fetch_int64s/fetch_floats) fails with a type mismatch.
 
         Args:
             value: the value to cast.

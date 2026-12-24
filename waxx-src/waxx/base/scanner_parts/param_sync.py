@@ -2,8 +2,14 @@
 
 Why this exists: ARTIQ bakes the value of every attribute a kernel reads into
 the compiled kernel. A scanned param changes every shot, so before each shot
-the kernel asks the host for the current value of every param (one RPC each)
-and assigns it to its own copy.
+the kernel asks the host for the current values of all params (one RPC per
+type, plus one per array) and assigns them to its own copy.
+
+One RPC per type, not one per param: every RPC is a kernel-to-host round trip
+(~0.2 ms on a quiet PC, more on a busy one), and ~310 of them in a row sat in
+the gap between two shots (332 RPCs, median 74 ms, run 87648). Every param is
+still assigned every shot, changed or not: a kernel may have changed its own
+copy during the last shot.
 
 How: at finish_prepare, ``generate_assignment_kernels`` sorts the params by
 type and builds one tiny kernel per param (``self.params.<key> = value``).
@@ -70,33 +76,37 @@ class ParamSync:
 
         Must have run generate_assignment_kernels() in build first.
         """
-        int32val = np.int32(1)
-        int64val = np.int64(1)
-        floatval = 0.1
-        # self._dummy_array[:] = 0.
-        arrval = np.array([1.])
-
+        # A list an RPC returns lives on this function's stack: it is used up
+        # here and never stored in an attribute.
+        int32vals = self.fetch_int32s()
         for idx in range(len(self._param_keylist_int32s)):
-            int32val = self.fetch_int32(idx)
-            self._xvar_writer_int32s[idx](self,int32val)
+            self._xvar_writer_int32s[idx](self,int32vals[idx])
 
+        int64vals = self.fetch_int64s()
         for idx in range(len(self._param_keylist_int64s)):
-            int64val = self.fetch_int64(idx)
-            self._xvar_writer_int64s[idx](self,int64val)
+            self._xvar_writer_int64s[idx](self,int64vals[idx])
 
+        floatvals = self.fetch_floats()
         for idx in range(len(self._param_keylist_floats)):
-            floatval = self.fetch_float(idx)
-            self._xvar_writer_floats[idx](self,floatval)
+            self._xvar_writer_floats[idx](self,floatvals[idx])
 
         for idx in range(len(self._param_keylist_arrays)):
             N, self._dummy_array = self.fetch_array(idx)
             self._xvar_writer_arrays[idx](self,self._dummy_array[0:N])
 
-    # The RPCs the kernel fetches values with: the value of the i-th param of
-    # that type, in the order generate_assignment_kernels listed them.
+    # The RPCs the kernel fetches values with: all params of one type (or the
+    # i-th array), in the order generate_assignment_kernels listed them.
 
-    def fetch_float(self,i) -> TFloat:
-        return vars(self.params)[self._param_keylist_floats[i]]
+    def fetch_floats(self) -> TList(TFloat):
+        params = vars(self.params)
+        values = [params[key] for key in self._param_keylist_floats]
+        for key, value in zip(self._param_keylist_floats, values):
+            # a list would be packed whatever its numbers' type, or fail
+            # without the param's name
+            if not isinstance(value, float):
+                raise ValueError(f"param {key} was a float at finish_prepare and is now "
+                                 f"{value!r} ({type(value).__name__}).")
+        return values
 
     def fetch_array(self,i) -> TTuple([TInt32,TArray(TFloat)]):
         """Returns (length, buffer): the array sits in the first ``length``
@@ -105,8 +115,8 @@ class ParamSync:
         self._dummy_array[0:N] = vars(self.params)[self._param_keylist_arrays[i]]
         return (N, self._dummy_array)
 
-    def fetch_int64(self,i) -> TInt64:
-        return int(round(vars(self.params)[self._param_keylist_int64s[i]]))
+    def fetch_int64s(self) -> TList(TInt64):
+        return [int(round(vars(self.params)[key])) for key in self._param_keylist_int64s]
 
-    def fetch_int32(self,i) -> TInt32:
-        return int(round(vars(self.params)[self._param_keylist_int32s[i]]))
+    def fetch_int32s(self) -> TList(TInt32):
+        return [int(round(vars(self.params)[key])) for key in self._param_keylist_int32s]
