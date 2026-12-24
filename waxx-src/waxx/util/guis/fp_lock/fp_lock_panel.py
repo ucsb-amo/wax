@@ -192,6 +192,9 @@ class SettingsDialog(QDialog):
             if s.kind == "switch":
                 w = QCheckBox(self)
                 w.setChecked(bool(value))
+                if value is None:     # unknown: neither on nor off, not sent
+                    w.setTristate(True)
+                    w.setCheckState(Qt.CheckState.PartiallyChecked)
             else:
                 w = QLineEdit(self)
                 w.setText("" if value is None else (f"{int(value)}" if s.kind == "int" else f"{value:g}"))
@@ -226,6 +229,8 @@ class SettingsDialog(QDialog):
                 continue
             old = self._initial.get(name)
             if isinstance(w, QCheckBox):
+                if w.checkState() == Qt.CheckState.PartiallyChecked:
+                    continue
                 new = 1 if w.isChecked() else 0
                 if old is None or int(old) != new:
                     out[name] = str(new)
@@ -499,6 +504,8 @@ class FPLockPanel(WidgetPanelBase):
             self._ovolt_spin.blockSignals(True)
             self._ovolt_spin.setValue(float(ovolt))
             self._ovolt_spin.blockSignals(False)
+        elif ovolt is None and not self._ovolt_timer.isActive() and not self._ovolt_spin.hasFocus():
+            self._ovolt_spin.clear()     # blank, not the value from before a reconnect
         v["integ"].setText(_fmt(row.get("integ"), "+.4f", "V"))
         v["tfirst"].setText(_fmt(row.get("tfirst"), ".2f", "ms"))
         v["t2"].setText(_fmt(row.get("t2"), ".2f", "ms"))
