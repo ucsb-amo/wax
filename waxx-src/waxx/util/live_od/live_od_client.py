@@ -64,6 +64,8 @@ LARGE_MESSAGE_BYTES = 1 << 30
 # The asynchronous END_RUN save: polled this often; given up when its phase
 # has not changed for SAVE_STALL_S, or after SAVE_MAX_S in all.
 SAVE_POLL_S = 0.5
+# ... and this often for the first second: most saves are over in ~0.1 s
+SAVE_POLL_FIRST_S = 0.05
 SAVE_STALL_S = 600.0
 SAVE_MAX_S = 3600.0
 
@@ -730,7 +732,8 @@ class LiveODClient(NetClient):
         t0 = time.monotonic()
         last_phase, t_phase, failures = None, t0, 0
         while True:
-            time.sleep(SAVE_POLL_S)
+            time.sleep(min(SAVE_POLL_S, SAVE_POLL_FIRST_S)
+                       if time.monotonic() - t0 < 1.0 else SAVE_POLL_S)
             try:
                 st = self._send_recv(self._for_this_run({"tag": "SAVE_STATUS"}))
                 failures = 0

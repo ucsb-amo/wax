@@ -253,8 +253,12 @@ ALARM_S = 600.0
 #: liveOD is polled at most this often for the hold's watch and the status
 #: (a launch, a cancel and an outcome poll afresh).
 POLL_EVERY_S = 2.0
-#: Pause after a job's end before the next launch.
+#: Pause after a job's end before a warm process gets GO (it takes the lab's
+#: one-client servers at once; the last job's connections close first).
 GAP_S = 0.5
+#: The same before a cold launch: none.  The new process touches nothing for
+#: the 2 s and more it takes to start Python and import.
+COLD_GAP_S = 0.0
 #: Ended jobs kept in queue.json (all of them stay in journal.jsonl).
 KEEP_ENDED = 500
 MAX_REPEAT = 1000
@@ -444,7 +448,7 @@ def _warm_public(w: Mapping | None, now: float) -> dict | None:
     if not w:
         return None
     out = {k: v for k, v in w.items() if k not in ("token", "manifest", "spec")}
-    out["manifest_n"] = len(w.get("manifest") or ())
+    out["manifest_n"] = w.get("manifest_n") or len(w.get("manifest") or ())
     out["text"] = _warm_text(w, now)
     return out
 
@@ -689,6 +693,7 @@ class RunQueue:
                  spawn=None, adopt=None, kill=None, exclude=(), roots=None,
                  clock: Callable[[], float] = time.time,
                  poll_every_s: float = POLL_EVERY_S, gap_s: float = GAP_S,
+                 cold_gap_s: float = COLD_GAP_S,
                  alarm_s: float = ALARM_S, outcome_wait_s: float = 0.5,
                  client_name: str | None = None, warm_ahead: bool | None = False,
                  set_priority=None, warm_deny_names=WARM_DENY_NAMES,
@@ -763,6 +768,7 @@ class RunQueue:
         self._clock = clock
         self.poll_every_s = float(poll_every_s)
         self._gap_s = float(gap_s)
+        self._cold_gap_s = float(cold_gap_s)
         self.alarm_s = float(alarm_s)
         self._outcome_wait_s = float(outcome_wait_s)
         self._host = client_name if client_name is not None else socket.gethostname()
@@ -2309,9 +2315,10 @@ class RunQueue:
                 stopper = next((j for j in order if self._may_stop(j, loop)), None)
                 if stopper is not None:
                     self._stop_loop_for_jobs(loop, stopper)
-            if self._last_end_t is not None and now - self._last_end_t < self._gap_s:
-                return
             head = order[0]
+            gap = self._gap_s if head.warm is not None else self._cold_gap_s
+            if self._last_end_t is not None and now - self._last_end_t < gap:
+                return
             if head.warm is not None:
                 self._go_or_wait(head, self._clock())
                 return
@@ -4159,6 +4166,12 @@ class RunQueue:
             seq = self._save_seq
             jobs = sorted(self._jobs.values(), key=lambda j: j.id)
             ended = [j for j in jobs if j.state in ENDED]
+            for j in ended:
+                # an ended job's manifest has no use left, and ~300 files per
+                # warm job made queue.json 7 MB, 0.3 s per save (2026-12-24)
+                if j.warm and j.warm.get("manifest"):
+                    j.warm["manifest_n"] = len(j.warm["manifest"])
+                    j.warm["manifest"] = None
             keep = {j.id for j in ended[-KEEP_ENDED:]} | {j.id for j in jobs
                                                           if j.state not in ENDED}
             data = {"version": 1, "saved_at": self._clock(), "next_id": self._next_id,

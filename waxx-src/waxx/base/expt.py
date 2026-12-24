@@ -1131,12 +1131,12 @@ class Expt(Scanner, Dealer, Scribe):
                 else:
                     self.remove_incomplete_data()
 
-        # Data is saved at this point. The Gmail round trip takes seconds, so
-        # send it in the background while the monitor state is written and the
-        # process winds down (non-daemon thread: exit waits for it).
+        # Data is saved at this point. The Gmail round trip takes a second or
+        # more, so a small process of its own sends the mail: this one's exit,
+        # which the next run waits for, does not.
         if notify:
-            from waxx.util.notifications import send_run_done_email_async
-            send_run_done_email_async(self.run_info.run_id, expt_filepath)
+            from waxx.util.notifications import send_run_done_email_detached
+            send_run_done_email_detached(self.run_info.run_id, expt_filepath)
 
         _t2 = time.monotonic()
         if hasattr(self,'monitor'):

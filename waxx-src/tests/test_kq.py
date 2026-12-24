@@ -277,7 +277,7 @@ def test_ctrl_c_right_after_the_submit_cancels_the_job_and_names_it(server, q, e
 
 
 def test_ctrl_c_between_two_jobs_of_a_repeat(server, q, expts):
-    q._gap_s = 1e9                                # job 2 stays queued after job 1 ends
+    q._cold_gap_s = 1e9                                # job 2 stays queued after job 1 ends
     steps = run_steps(q, run_id=101)
     Script(server, steps)
     calls = {"n": 0}

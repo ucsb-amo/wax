@@ -115,6 +115,65 @@ def send_run_done_email(
         logger.warning("Failed to send run-done notification: %s", exc)
 
 
+_MAIL_LOG_MAX_BYTES = 256 * 1024     # then it starts over; one .old is kept
+
+
+def send_run_done_email_detached(run_id, experiment_filename):
+    """The run-done mail from a small process of its own, so the experiment's
+    process does not stay ~1 s longer (and the next run wait) for Gmail. The
+    helper touches nothing but the credentials file and the mail server; its
+    warnings go to ~/.waxx/logs/run_done_mail.log. If it cannot be started,
+    the mail goes from this process, as send_run_done_email_async."""
+    import json
+    import subprocess
+    import sys
+    try:
+        job = json.dumps({"run_id": int(run_id), "experiment_filename": str(experiment_filename),
+                          "timestamp": datetime.now().strftime('%Y-%m-%d %H:%M:%S')})
+        folder = os.path.join(os.path.expanduser("~"), ".waxx", "logs")
+        os.makedirs(folder, exist_ok=True)
+        flags = 0
+        if os.name == "nt":
+            flags = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+                     | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        path = os.path.join(folder, "run_done_mail.log")
+        try:
+            if os.path.getsize(path) > _MAIL_LOG_MAX_BYTES:
+                os.replace(path, path + ".old")
+        except OSError:
+            pass                    # no log yet, or another helper still has it open
+        with open(path, "ab") as log:
+            # only these three handles are inherited: the run's own output pipe
+            # is not kept open. cwd: "-m" imports from the current folder first,
+            # and a run's folder may hold an email.py of its own
+            proc = subprocess.Popen([sys.executable, "-m", "waxx.util.notifications"],
+                                    stdin=subprocess.PIPE, stdout=log, stderr=log,
+                                    creationflags=flags, close_fds=True, cwd=folder)
+        proc.stdin.write(job.encode("utf-8"))
+        proc.stdin.close()
+        proc.returncode = 0         # not waited for: no ResourceWarning at exit
+        return proc
+    except Exception as exc:
+        logger.warning("run-done mail helper not started (%s); sending from this process", exc)
+        return send_run_done_email_async(run_id, experiment_filename)
+
+
+def _mail_helper():
+    """The helper process: one mail, described on stdin; gone after a minute at most."""
+    import json
+    import sys
+    import threading
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(message)s")
+    job = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    t = threading.Thread(target=send_run_done_email, kwargs=job, daemon=True)
+    t.start()
+    t.join(60.)
+    if t.is_alive():
+        logger.warning("run-done mail for run %s given up after 60 s", job.get("run_id"))
+    logging.shutdown()
+    os._exit(0)                     # a thread stuck on the shared drive cannot hold it
+
+
 def send_run_done_email_async(run_id, experiment_filename, **kwargs):
     """send_run_done_email on a background thread; returns the Thread.
 
@@ -141,3 +200,7 @@ def send_run_done_email_async(run_id, experiment_filename, **kwargs):
     thread.start()
     atexit.register(thread.join, _EXIT_WAIT_S)
     return thread
+
+
+if __name__ == "__main__":
+    _mail_helper()
