@@ -1373,6 +1373,10 @@ class atomdata_base():
         when the run has no per-shot times."""
         ts = np.asarray(getattr(self, 'timestamp_shot_end', np.array([])), dtype=float).ravel()
         n = int(np.prod(self.xvardims)) if len(self.xvardims) else ts.size
+        if (ts.size == n and np.any(np.isfinite(ts))
+                and getattr(self.run_info, 'shot_order', None) is not None):
+            # shuffle='block': a shot never taken has a NaN time and sorts last
+            return np.argsort(ts, kind='stable')
         if ts.size != n or not np.all(np.isfinite(ts)):
             print(f"[atomdata] run {self.run_info.run_id}: no complete per-shot times; "
                   f"acquisition_order() is the file order")

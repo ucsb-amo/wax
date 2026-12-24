@@ -39,6 +39,7 @@ from waxx.util.live_od.adjust_rules import adjust_range_error
 # in live_od/data/run_file.py; this module keeps the protocol and the run state.
 from waxx.util.live_od.data.image_writer import PutItem, writer_queue_stats
 from waxx.util.live_od.data.run_file import RunFile, RunFileSaveError
+from waxa.data.shot_order import frame_slots
 from waxx.util.live_od.log import get_logger, get_log_buffer
 from waxx.util.live_od.marker_store import MarkerStore
 from waxx.util.live_od import frame_alignment
@@ -209,7 +210,7 @@ class LiveODServer(QThread, NetServer):
     # it applies a Basler's camera_params pixel_format (an older server ran
     # every Basler at Mono8)
     FEATURES = {"put_data": True, "async_save": True, "reserve": True,
-                "pixel_format": True}
+                "pixel_format": True, "shot_order": True}
 
     def __init__(self, server_talk, data_saver, port: int = 0, marker_path=None):
         super().__init__()  # QThread.__init__
@@ -1450,7 +1451,8 @@ class LiveODServer(QThread, NetServer):
         n_img = int(msg.get('params', {}).get('N_img', 1))
         # the run's one handle on its file, open from here to END_RUN: the
         # camera's frames and the experiment's pushed arrays go through it
-        self._run_file.start_writer(n_img)
+        # (a shuffle='block' run's frames go to their final slots as they come)
+        self._run_file.start_writer(n_img, slots=frame_slots(msg) if capture_images else None)
         n_shots = int(msg.get('N_shots_with_repeats', 1))
         n_pwa = int(msg.get('N_pwa_per_shot', 1))
         self._current_n_shots = n_shots

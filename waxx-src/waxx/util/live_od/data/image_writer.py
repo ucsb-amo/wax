@@ -439,8 +439,11 @@ class SaveWorker(QThread):
                  put_report: PutReport = None,
                  gauge: QueueGauge = None,
                  reopen_fn=None, sleep=time.sleep, clock=time.monotonic, wall=time.time,
-                 filepath: str = ""):
+                 filepath: str = "", slots=None):
         super().__init__()
+        # final index of the j-th frame to arrive (waxa.data.shot_order), or None:
+        # frames are stored in the order they arrive
+        self._slots = slots
         self._filepath = str(filepath or "")
         self._save_queue = save_queue
         # what the queue holds, counted by the feeder (ImageWriter) and taken
@@ -705,9 +708,10 @@ class SaveWorker(QThread):
             else:
                 logger.debug(f"SaveWorker: {line}")
             return
-        f['data']['images'][idx] = img
-        f['data']['image_timestamps'][idx] = img_t
-        self._pending.append((item, "images", ("index", (int(idx),)), self._frame_dtype))
+        slot = int(idx) if self._slots is None else int(self._slots[idx])
+        f['data']['images'][slot] = img
+        f['data']['image_timestamps'][slot] = img_t
+        self._pending.append((item, "images", ("index", (slot,)), self._frame_dtype))
         logger.debug(f"saved {idx + 1}/{self._n_img}")
 
     def _write_put(self, f, item: PutItem):
@@ -1092,7 +1096,7 @@ class ImageWriter(Scribe):
             return ""
         return w.records_json()
 
-    def _start_worker(self, n_img: int, check_interrupt_method):
+    def _start_worker(self, n_img: int, check_interrupt_method, slots=None):
         self._save_queue = Queue()
         # The frame report is registered by file path, where END_RUN finds
         # it, once a DataHandler feeds this writer (start): a run whose
@@ -1110,6 +1114,7 @@ class ImageWriter(Scribe):
             put_report=self.put_report,
             gauge=self._gauge,
             filepath=self.data_filepath,
+            slots=slots,
         )
         self._worker.start()
 
@@ -1125,13 +1130,13 @@ class ImageWriter(Scribe):
             return interrupted
         return lambda: interrupted() or bool(check_interrupt_method())
 
-    def start_for_server(self, n_img: int, on_done=None):
+    def start_for_server(self, n_img: int, on_done=None, slots=None):
         """The server starts the run's writer right after the file is made.
         ``on_done`` (any callable) runs on the writer thread once the file is
-        closed."""
+        closed. ``slots``: see SaveWorker."""
         if self._worker is not None:
             return
-        self._start_worker(n_img, None)
+        self._start_worker(n_img, None, slots)
         if on_done is not None:
             self._worker.done_writing_signal.connect(on_done, Qt.ConnectionType.DirectConnection)
 

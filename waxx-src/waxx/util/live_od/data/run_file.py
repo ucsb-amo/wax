@@ -67,17 +67,18 @@ class RunFile:
         if not has_writer:
             self.writer_done.set()
 
-    def start_writer(self, n_img: int = 0):
+    def start_writer(self, n_img: int = 0, slots=None):
         """Open the run's one handle on its file, for the whole run: the
         camera's frames (DataHandler attaches to it) and the experiment's
-        pushed arrays go through it. Nothing to do without a file."""
+        pushed arrays go through it. Nothing to do without a file. ``slots``:
+        where each frame goes (waxa.data.shot_order); None: as they arrive."""
         if not (self.save_data and self.filepath) or self.writer is not None:
             return
         writer = ImageWriter(self.filepath, server_owned=True)
         register_writer(self.filepath, writer)
         done = self.writer_done
         done.clear()
-        writer.start_for_server(int(n_img), on_done=done.set)
+        writer.start_for_server(int(n_img), on_done=done.set, slots=slots)
         self.writer = writer
 
     def finish_writer(self, interrupted: bool = False):

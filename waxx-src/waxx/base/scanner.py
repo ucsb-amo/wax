@@ -165,7 +165,10 @@ class Scanner(AdjustPanel, ParamSync, ShotGrid, AbortState, ExposureDelays):
     def init_xvars(self, shuffle=True, N_repeats=[]):
         """finish_prepare: builds the scan from the xvars declared in prepare.
 
-        Adds the repeats, shuffles the order of the points, counts the shots
+        Adds the repeats, shuffles the order of the points (True or 'block': the
+        whole grid at random, one repeat at a time; 'axis': the old way, each
+        xvar's list on its own, so the outer xvar stays put for a whole inner
+        scan; False: as declared), counts the shots
         and images, computes the derived params, and builds the kernels that
         copy the params into the kernel before each shot. A run with no xvar
         gets a one-point scan of a param named "dummy".
@@ -183,9 +186,15 @@ class Scanner(AdjustPanel, ParamSync, ShotGrid, AbortState, ExposureDelays):
                 self.xvar(key,vars(self.params)[key])
         self.plug_in_xvars()
 
+        n_points = [len(xvar.values) for xvar in self.scan_xvars]
         self.repeat_xvars(N_repeats=N_repeats)
 
-        if shuffle:
+        if isinstance(shuffle, str) and shuffle not in ('block', 'axis'):
+            raise ValueError(f"shuffle={shuffle!r}: use True or 'block' (random over the whole grid, one "
+                             "repeat at a time), 'axis' (each xvar's list shuffled) or False")
+        if shuffle and shuffle != 'axis':
+            self.set_block_order([len(x.values) // n for x, n in zip(self.scan_xvars, n_points)])
+        elif shuffle:
             self.shuffle_xvars()
 
         self.params.N_img = self.get_N_img()

@@ -3,6 +3,7 @@ import os
 import pickle
 import time
 import h5py
+from waxa.data.shot_order import SCHEME, by_slot, payload_order
 
 from waxa.data.server_talk import server_talk as st
 from waxa.data.h5_image import create_image_dataset
@@ -597,6 +598,10 @@ class DataSaver():
 
         # run_info group + attrs
         problems.extend(self._run_info_proxy_to_h5(f, ri))
+        order = payload_order(payload)
+        if order is not None:
+            f["run_info"].create_dataset("shot_order", data=order)
+            f["run_info"].create_dataset("scan_order_scheme", data=SCHEME)
 
         # params initial snapshot
         # A value h5py cannot store (None, a dict, a mixed list) is left out of
@@ -843,6 +848,9 @@ class DataSaver():
         ts_shot_end = None
         if shot_timestamps:
             ts_shot_end = np.array(shot_timestamps, dtype=np.float64)
+            order = payload_order(payload)
+            if order is not None:
+                ts_shot_end = by_slot(ts_shot_end, order, np.nan)
             xvardims = list(payload.get("xvardims", []))
             if xvardims and int(np.prod(xvardims)) == len(ts_shot_end):
                 ts_shot_end = ts_shot_end.reshape(xvardims)
@@ -1180,6 +1188,9 @@ class DataSaver():
                 data = self._unshuffle_single_array(
                     data, sort_idx_raw, sort_N_raw, exclude_dims=3
                 )
+            order = payload_order(payload)
+            if order is not None:       # the traces come in the order taken
+                data = by_slot(data.reshape(-1, *data.shape[-3:]), order, 0).reshape(data.shape)
             data = data.astype(np.float32)
             t = np.take(np.take(data, 0, axis=-2), 0, axis=-2)
             v = np.take(data, 1, axis=-2)

@@ -309,7 +309,9 @@ class Expt(Scanner, Dealer, Scribe):
         Automatically adds repeats either if specified in N_repeats argument or
         if previously specified in self.params.N_repeats. 
         
-        Shuffles xvars if specified (defaults to True). Computes the number of
+        Shuffles the scan if specified: True (the default, = 'block') visits the
+        whole grid at random, one repeat at a time; 'axis' shuffles each xvar's
+        list on its own (the only shuffle before 2026-12-24). Computes the number of
         images to be taken from the imaging method and the length of the xvar
         arrays.
 
@@ -330,6 +332,7 @@ class Expt(Scanner, Dealer, Scribe):
 
         self._apply_extreme_emccd_gain()
         self.init_xvars(shuffle,N_repeats)
+        self._check_liveod_takes_shot_order()
 
         # the Adjust panel's specs, from the params as prepare() left them
         # (start values, limits widened to them, xvar wins, derived and
@@ -356,6 +359,23 @@ class Expt(Scanner, Dealer, Scribe):
             )
 
         self._arrange_claim()
+
+    # asks liveOD what it can do (a POLL, changes nothing), also in a warm process
+    @prepare_guard.trusted
+    def _check_liveod_takes_shot_order(self):
+        """shuffle='block' needs a liveOD that puts each frame in its shot's slot: an
+        older one would store the frames in the order taken beside sorted params.
+        Refused here, before any run id."""
+        if self.shot_order is None or not self.run_info.save_data:
+            return
+        client = getattr(self, 'live_od_client', None)
+        if client is None:
+            return      # nothing is stored without a liveOD; finish_prepare says so itself
+        features = client.poll().get('features') or {}
+        if not features.get('shot_order'):
+            raise RuntimeError("finish_prepare(shuffle=True): the running liveOD is older than this "
+                               "scan order and cannot store it. Restart liveOD, or use "
+                               "shuffle='axis' (the old shuffle).")
 
     # ---- the claim -----------------------------------------------------------
 
@@ -474,7 +494,8 @@ class Expt(Scanner, Dealer, Scribe):
                     extra["go_instance"] = go["liveod_instance"]
                 response = start(self._serialize_init_payload(),
                                  reservation=reservation or None,
-                                 require_features=["reserve"],
+                                 require_features=["reserve"] + (
+                                     ["shot_order"] if self.shot_order is not None else []),
                                  go_reset_count=go.get("reset_count"), **extra)
                 if not isinstance(response, dict) or _unknown_tag(response):
                     print("[LiveOD] note: this liveOD does not know START_RUN; starting "
@@ -489,6 +510,9 @@ class Expt(Scanner, Dealer, Scribe):
                 self._restamp_run_time_now()
         if response is None:
             # rebuilt here: claim_hardware may have changed container shapes
+            # INIT_RUN refuses nothing itself: ask again, liveOD may have been
+            # restarted on older code since finish_prepare
+            self._check_liveod_takes_shot_order()
             response = _client.init_run(self._serialize_init_payload())
         self.run_info.run_id = response['run_id']
         self.run_info.filepath = response['filepath']
@@ -1614,6 +1638,7 @@ class Expt(Scanner, Dealer, Scribe):
             'xvar_ranges': self._xvar_ranges(),
             'sort_idx': [np.array(s).tolist() for s in self.sort_idx] if self.sort_idx else [],
             'sort_N': [int(n) for n in self.sort_N] if self.sort_N else [],
+            'shot_order': [] if self.shot_order is None else [int(i) for i in self.shot_order],
             'images_shape': images_shape,
             'images_dtype': images_dtype,
             'image_timestamps_shape': ts_shape,
@@ -1706,6 +1731,7 @@ class Expt(Scanner, Dealer, Scribe):
             'datavault': dv,
             'sort_idx': [np.array(s).tolist() for s in self.sort_idx] if self.sort_idx else [],
             'sort_N': [int(n) for n in self.sort_N] if self.sort_N else [],
+            'shot_order': [] if self.shot_order is None else [int(i) for i in self.shot_order],
             'xvardims': list(self.xvardims),
             'N_shots_with_repeats': int(getattr(self.params, 'N_shots_with_repeats', 1)),
             'N_pwa_per_shot': int(getattr(self.params, 'N_pwa_per_shot', 1)),

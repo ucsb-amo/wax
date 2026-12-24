@@ -7,10 +7,16 @@ like nested for loops (last xvar = innermost), and the kernel reads them back.
 from artiq.experiment import *
 import numpy as np
 
+from waxa.data.shot_order import repeat_block_order
+
 from waxx.util import console
 
 
 class ShotGrid:
+
+    #: shuffle='block': the grid cell of each shot, in the order taken; None: nested loops
+    shot_order = None
+    _shot_k = 0
 
     # ---- finish_prepare: how many shots and images, and the image array
 
@@ -104,6 +110,8 @@ class ShotGrid:
         Advances counters as if the xvars were looped over in nested for loops,
         with the last xvar being the innermost loop.
         '''
+        if self.shot_order is not None:
+            return self._step_to(self._shot_k + 1)
         out = True
         xvars = list(reversed(self.scan_xvars))
         last_xvar_idx = self.Nvars - 1
@@ -118,6 +126,25 @@ class ShotGrid:
             else:
                 xvars[idx].counter += 1
         return out
+
+    def set_block_order(self, repeats):
+        """finish_prepare(shuffle='block'): sorted xvars, the grid visited in random
+        repeat blocks (waxa.data.shot_order), the counters at the first shot's cell."""
+        for xvar in self.scan_xvars:
+            if np.ndim(xvar.values) == 1:
+                xvar.values = np.sort(xvar.values)
+        self.shot_order = repeat_block_order([len(x.values) for x in self.scan_xvars], repeats)
+        self._step_to(0)
+
+    def _step_to(self, k):
+        """The counters of the k-th shot of ``shot_order``; False when there is none."""
+        if k >= len(self.shot_order):
+            return False
+        self._shot_k = k
+        cell = np.unravel_index(int(self.shot_order[k]), [len(x.values) for x in self.scan_xvars])
+        for xvar, i in zip(self.scan_xvars, cell):
+            xvar.counter = int(i)
+        return True
 
     @kernel
     def update_scan_xvar_counters(self):
