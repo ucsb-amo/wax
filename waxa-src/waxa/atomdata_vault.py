@@ -496,8 +496,8 @@ class AtomdataVault(atomdata_base):
         # missing entries).
         self.data = self._concat_data_vaults(chunks)
 
-        # Concatenate scope_data only if every chunk has it (and contains the
-        # same scope/channel keys). Otherwise emit a warning and skip.
+        # Concatenate the scope/channel keys of scope_data that every chunk
+        # has. Anything dropped is named in a warning.
         self._maybe_concat_scope_data(chunks, mode=self._scope_merge)
 
         # Patch the scanned param to the concatenated array.
@@ -1159,7 +1159,17 @@ class AtomdataVault(atomdata_base):
                 vars(self)[attr] = stacked
 
         self.data = _VaultDataVault()
-        for k in first.data.keys:
+        common = [k for k in first.data.keys
+                  if all(k in c.data.keys for c in chunks)]
+        dropped = [k for k in dict.fromkeys(k for c in chunks for k in c.data.keys)
+                   if k not in common]
+        if dropped:
+            warnings.warn(
+                "AtomdataVault: data keys not held by every run are not "
+                "stacked: " + ", ".join(dropped),
+                stacklevel=3,
+            )
+        for k in common:
             stacked = _stack(lambda c, k=k: vars(c.data).get(k, None), f'data.{k}', skipped)
             if stacked is not None:
                 vars(self.data)[k] = stacked
@@ -1520,19 +1530,24 @@ class AtomdataVault(atomdata_base):
     def _maybe_concat_scope_data(self, chunks, mode='strict'):
         if mode == 'skip':
             return
-        if not all(hasattr(c, 'scope_data') and bool(c.scope_data) for c in chunks):
+        scopes = [getattr(c, 'scope_data', None) or {} for c in chunks]
+        # every (scope, channel) any chunk holds, in first-seen order
+        all_channels = dict.fromkeys(
+            (key, ch) for s in scopes for key in s for ch in s[key])
+        common = [(key, ch) for key, ch in all_channels
+                  if all(key in s and ch in s[key] for s in scopes)]
+        dropped = [f"{key}/{ch}" for key, ch in all_channels
+                   if (key, ch) not in common]
+        if dropped:
+            warnings.warn(
+                "AtomdataVault: scope_data channels not held by every chunk "
+                "are dropped: " + ", ".join(dropped),
+                stacklevel=2,
+            )
+        if not common:
             return
-
-        first_scope = chunks[0].scope_data
-        scope_keys = list(first_scope.keys())
-        for c in chunks[1:]:
-            if list(c.scope_data.keys()) != scope_keys:
-                warnings.warn(
-                    "AtomdataVault: scope_data keys differ across chunks; "
-                    "skipping scope_data concatenation.",
-                    stacklevel=2,
-                )
-                return
+        first_scope = scopes[0]
+        scope_keys = list(dict.fromkeys(key for key, _ in common))
 
         # Concat per scope_key / per channel for 't' and 'v'.
         from waxa.atomdata_base import ScopeTraceArray
@@ -1540,7 +1555,7 @@ class AtomdataVault(atomdata_base):
         try:
             for scope_key in scope_keys:
                 first_channels = first_scope[scope_key]
-                ch_keys = list(first_channels.keys())
+                ch_keys = [ch for ch in first_channels if (scope_key, ch) in common]
                 merged[scope_key] = {}
                 for ch in ch_keys:
                     t_parts = [np.asarray(c.scope_data[scope_key][ch].t) for c in chunks]
@@ -2422,12 +2437,13 @@ class AtomdataVault(atomdata_base):
         }
 
     @staticmethod
-    def _grouped_mean_std(arr, inverse, n_groups, counts):
+    def _grouped_mean_std(arr, inverse, n_groups, counts, return_nfinite=False):
         """NaN-aware group mean/std along axis 0 by ``inverse`` group labels.
 
         Returns population std (ddof=0), matching the base atomdata repeat
         statistics. NaN entries (e.g. from NaN-padded DataVault keys that are
-        absent in some runs) are ignored per element.
+        absent in some runs) are ignored per element. With ``return_nfinite``
+        also returns the number of finite shots behind each element.
         """
         arr = np.asarray(arr, dtype=np.float64)
         trailing = arr.shape[1:]
@@ -2464,14 +2480,16 @@ class AtomdataVault(atomdata_base):
             var = sqsum / ncnt - mean * mean
         var = np.clip(var, 0.0, None)
         std = np.sqrt(var)
+        if return_nfinite:
+            return mean, std, ncnt
         return mean, std
 
     @staticmethod
-    def _sem_from_std(std, counts):
-        n = np.asarray(counts, dtype=np.float64)
-        shp = (std.shape[0],) + (1,) * (std.ndim - 1)
+    def _sem_from_std(std, nfinite):
+        """std / sqrt(n), n the finite shots behind each element (same shape
+        as ``std``). NaN where a group has none; 0 where it has one."""
         with np.errstate(invalid='ignore', divide='ignore'):
-            return std / np.sqrt(n).reshape(shp)
+            return std / np.sqrt(nfinite)
 
     def _copy_metadata_to_ragged_sibling(self, ad_out, unique_xvar, kind=None):
         """Populate a stat-sibling object (avg/std/sem) with metadata whose
@@ -2520,7 +2538,7 @@ class AtomdataVault(atomdata_base):
     def _build_grouped_statistics(self):
         """Build eager avg/std/sem siblings by grouping shots by unique xvar
         value. Handles ragged repeat counts (overlapping ranges) and uses each
-        point's own count for SEM."""
+        point's own finite-shot count for SEM."""
         xvar = np.asarray(self.xvars[0])
         unique, inverse, counts = np.unique(
             xvar, return_inverse=True, return_counts=True
@@ -2545,8 +2563,9 @@ class AtomdataVault(atomdata_base):
         skip = self._stat_skip_keys()
 
         def _reduce(value):
-            mean, std = self._grouped_mean_std(value, inverse, n_groups, counts)
-            sem = self._sem_from_std(std, counts)
+            mean, std, nfinite = self._grouped_mean_std(
+                value, inverse, n_groups, counts, return_nfinite=True)
+            sem = self._sem_from_std(std, nfinite)
             return mean, std, sem
 
         # Top-level scan-shaped arrays (od, atom_number, fits, ...). Small
@@ -2671,15 +2690,17 @@ class AtomdataVault(atomdata_base):
 
     def _grouped_array_stats(self, arr):
         """(mean, std, sem) of a scan-shaped array grouped by unique xvar
-        value. SEM uses each group's own count, so ragged repeat counts from
-        overlapping merged ranges are handled correctly."""
+        value. SEM uses each group's own finite-shot count, so ragged repeat
+        counts from overlapping merged ranges and missing (NaN) shots are
+        handled correctly."""
         xvar = np.asarray(self.xvars[0])
         unique, inverse, counts = np.unique(
             xvar, return_inverse=True, return_counts=True
         )
         inverse = np.asarray(inverse).ravel()
-        mean, std = self._grouped_mean_std(arr, inverse, unique.size, counts)
-        return mean, std, self._sem_from_std(std, counts)
+        mean, std, nfinite = self._grouped_mean_std(
+            arr, inverse, unique.size, counts, return_nfinite=True)
+        return mean, std, self._sem_from_std(std, nfinite)
 
     def _use_grouped_array_stats(self):
         """Same guard _refresh_repeat_statistics uses: the grouped path only
@@ -2707,7 +2728,7 @@ class AtomdataVault(atomdata_base):
 
     def sem_array(self, arr, xvar_idx=None):
         """Override: divides each point's std by sqrt of that point's own
-        repeat count. See avg_array and atomdata_base.sem_array."""
+        number of finite shots. See avg_array and atomdata_base.sem_array."""
         if not self._use_grouped_array_stats():
             return atomdata_base.sem_array(self, arr, xvar_idx=xvar_idx)
         arr = self._check_scan_shaped(arr, 'sem_array')
