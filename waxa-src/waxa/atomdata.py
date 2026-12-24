@@ -43,6 +43,7 @@ class atomdata(atomdata_base):
         decimate_scope_data=None,
         smooth_decimate=True,
         server_talk=st(),
+        no_binning=False,
     ):
         super().__init__(
             idx=idx,
@@ -56,6 +57,7 @@ class atomdata(atomdata_base):
             decimate_scope_data=decimate_scope_data,
             smooth_decimate=smooth_decimate,
             server_talk=server_talk,
+            no_binning=no_binning,
         )
 
     # User-facing operations: thin wrappers over parent implementations.
@@ -209,6 +211,7 @@ class atomdata(atomdata_base):
             self.img_light,
             self.img_dark,
             imaging_type=self._analysis_tags.imaging_type,
+            block=self._od_block(),
         )
 
     def analyze_ods(self):

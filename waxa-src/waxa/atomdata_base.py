@@ -45,6 +45,14 @@ if TYPE_CHECKING:
 # holding the quantities people actually plot.
 REPEAT_STAT_LAZY_BYTES = 32 * 1024 ** 2
 
+# The OD of absorption images is computed from raw counts summed over this many
+# pixels along each axis (USER 2026-12-23), on the camera and here together:
+# frames already binned 4x4 on the camera are used as they are.
+# atomdata(..., no_binning=True) turns it off.
+OD_BINNING = 4
+OD_BINNING_WARNING = ("Warning: images loaded at 4x4 pixel binning when computing OD "
+                      "to reduce camera noise bias")
+
 # Bookkeeping keys the lazy siblings carry; never treated as data.
 _LAZY_STAT_KEYS = ('_lazy_stat_attrs', '_lazy_stat_resolver')
 
@@ -842,6 +850,8 @@ class atomdata_base():
     if TYPE_CHECKING:
         data: "_DataVaultHint"
 
+    _no_binning = False
+
     def __init__(self,
                 idx=0,
                 roi_id=None,
@@ -853,7 +863,8 @@ class atomdata_base():
                 ignore_images = False,
                 decimate_scope_data = None,
                 smooth_decimate = True,
-                server_talk = st()):
+                server_talk = st(),
+                no_binning = False):
         '''
         Returns the atomdata stored in the `idx`th newest file at `path`.
 
@@ -886,6 +897,11 @@ class atomdata_base():
             each group of `decimate_scope_data` samples is block-averaged
             (low-pass filters the trace); if False, plain stride sampling
             keeps every `decimate_scope_data`-th sample.
+        no_binning: bool
+            If False (default), the OD of absorption images is computed from
+            the raw counts summed in 4x4 pixel blocks, and a warning says so.
+            If True, it is computed pixel by pixel. The frames (`images`,
+            `img_atoms`, ...) are the raw ones either way.
 
         Returns
         -------
@@ -894,6 +910,7 @@ class atomdata_base():
 
         self._lite = lite
         self._ignore_images = ignore_images
+        self._no_binning = bool(no_binning)
         if decimate_scope_data is not None:
             decimate_scope_data = int(decimate_scope_data)
             if decimate_scope_data < 0:
@@ -952,6 +969,8 @@ class atomdata_base():
         self._ds = DataSaver(data_dir=self._regular_data_dir(), server_talk=self.server_talk)
         self._dealer = self._init_dealer()
         self._analysis_tags = analysis_tags(roi_id,self.run_info.imaging_type)
+        if self._has_images and self._od_block() > 1:
+            print(OD_BINNING_WARNING)
         if self._has_images:
             self.roi = ROI(run_id = self.run_info.run_id,
                            roi_id = roi_id,
@@ -1475,6 +1494,16 @@ class atomdata_base():
                 )
             )
 
+    def _od_block(self):
+        """The block of pixels (n x n) whose counts are summed for the OD: what
+        is left of OD_BINNING after the camera's own binning, 1 with
+        ``no_binning`` and for images that are not absorption images."""
+        if self._no_binning or self._analysis_tags.imaging_type != img.ABSORPTION:
+            return 1
+        sensor_roi = np.ravel(getattr(self.camera_params, 'sensor_roi', ()))
+        on_camera = int(sensor_roi[4]) if sensor_roi.size == 6 else 1
+        return max(1, OD_BINNING // on_camera)
+
     def compute_raw_ods(self):
         """Computes the full-frame ODs into ``od_raw``.
 
@@ -1483,7 +1512,8 @@ class atomdata_base():
         first time it is read (see ``_compute_od`` for why).
         """
         self.od_raw = compute_OD(self.img_atoms,self.img_light,self.img_dark,
-                                 imaging_type=self._analysis_tags.imaging_type)
+                                 imaging_type=self._analysis_tags.imaging_type,
+                                 block=self._od_block())
 
     def _invalidate_od_raw(self):
         """Forget a materialized full-frame OD (it will be recomputed on demand)."""
@@ -1496,12 +1526,15 @@ class atomdata_base():
         revert_repeats, collapse_to_unique, or an explicit compute_raw_ods) it
         is cropped, so those paths keep their exact semantics. Otherwise the
         raw frames are cropped *first* and the OD is computed on the crop
-        only. The result is identical -- OD is a per-pixel function -- but on
+        only. The result is identical -- OD is a per-pixel function, or one of
+        the pixel's block, and the crop is widened to whole blocks -- but on
         a Basler run it is ~30x less work than the full-frame OD that used to
         be computed, cropped, and 99% discarded (1.6 GB of float64 per 88
-        shots).
+        shots). A lite file holds no pixels outside its crop and its blocks
+        start at the crop's corner, so its OD differs slightly.
         """
         imaging_type = self._analysis_tags.imaging_type
+        block = self._od_block()
         od_raw = vars(self).get('od_raw')
         if od_raw is not None:
             # Lite frames were cropped when the lite file was made; never
@@ -1509,13 +1542,16 @@ class atomdata_base():
             return od_raw if self._lite else self.roi.crop(od_raw)
         if self._lite:
             od = compute_OD(self.img_atoms, self.img_light, self.img_dark,
-                            imaging_type=imaging_type)
+                            imaging_type=imaging_type, block=block)
             # Already the whole (cropped) frame, and small: keep it as od_raw.
             vars(self)['od_raw'] = od
             return od
-        crop = self.roi.crop
-        return compute_OD(crop(self.img_atoms), crop(self.img_light),
-                          crop(self.img_dark), imaging_type=imaging_type)
+        y0, y1, x0, x1 = (int(v) for v in (*self.roi.roiy, *self.roi.roix))
+        yb, xb = y0 - y0 % block, x0 - x0 % block           # whole blocks
+        wide = np.s_[..., yb:y1 + -y1 % block, xb:x1 + -x1 % block]
+        od = compute_OD(self.img_atoms[wide], self.img_light[wide], self.img_dark[wide],
+                        imaging_type=imaging_type, block=block)
+        return od[..., y0 - yb:y1 - yb, x0 - xb:x1 - xb].copy()
 
     def analyze_ods(self):
         """Computes the cropped OD, sum_ods, gaussian fits to sum_ods, and
@@ -2145,6 +2181,7 @@ class atomdata_base():
         from copy import deepcopy
 
         ad_out._lite = self._lite
+        ad_out._no_binning = self._no_binning
         ad_out.server_talk = self.server_talk
         ad_out._ds = self._ds
         ad_out._dealer = None

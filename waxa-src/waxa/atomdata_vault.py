@@ -216,6 +216,10 @@ class AtomdataVault(atomdata_base):
         each group of ``decimate_scope_data`` samples is block-averaged;
         if False, plain stride sampling keeps every
         ``decimate_scope_data``-th sample.
+    no_binning : bool
+        Forwarded to every ``atomdata(...)`` load: compute the OD pixel by
+        pixel instead of from counts summed in 4x4 blocks. Runs given as
+        atomdata objects that were all loaded with it keep it.
     scope_merge : {'strict', 'pad_nan', 'skip'}
         How to concatenate ``scope_data`` traces. ``'strict'`` preserves the
         previous behavior and skips all scope data if trace dimensions differ.
@@ -263,7 +267,8 @@ class AtomdataVault(atomdata_base):
                  xvar_mode='pad',
                  promote_xvar=None,
                  flatten_xvar=None,
-                 skip_missing=True):
+                 skip_missing=True,
+                 no_binning=False):
 
         # regenerate_lite forces lite loading and re-crops every lite file to
         # the anchor ROI (see _load_lite_with_anchor), overriding the default
@@ -275,6 +280,7 @@ class AtomdataVault(atomdata_base):
         # Lightweight book-keeping expected by inherited helpers.
         self._lite = lite
         self._ignore_images = bool(ignore_images)
+        self._no_binning = bool(no_binning)
         self._timing_enabled = False
         self._timing = {}
         self.server_talk = None
@@ -299,9 +305,10 @@ class AtomdataVault(atomdata_base):
         self._decimate_scope_data = decimate_scope_data
         self._smooth_decimate = bool(smooth_decimate)
         # Forwarded to every atomdata(...) load below.
-        self._scope_load_kwargs = dict(
+        self._load_kwargs = dict(
             decimate_scope_data=decimate_scope_data,
             smooth_decimate=bool(smooth_decimate),
+            no_binning=self._no_binning,
         )
         self._structure = structure
         self._xvar_mode = xvar_mode
@@ -325,6 +332,7 @@ class AtomdataVault(atomdata_base):
             promote_xvar=promote_xvar,
             flatten_xvar=flatten_xvar,
             skip_missing=skip_missing,
+            no_binning=no_binning,
         )
 
         self.avg: Optional[atomdata_base] = None
@@ -377,6 +385,8 @@ class AtomdataVault(atomdata_base):
                 "AtomdataVault: no loadable inputs remain after skipping "
                 "missing run-ids."
             )
+        unbinned = [getattr(ad, '_no_binning', False) for ad in ads]
+        self._no_binning = self._no_binning or all(unbinned)
 
         # 2. Validate compatibility. N_repeats may differ across inputs when
         #    merge_overlap is on (grouped statistics handle ragged counts).
@@ -384,6 +394,10 @@ class AtomdataVault(atomdata_base):
         self._stacked = int(getattr(ads[0], 'Nvars', 0)) > 1
         if self._stacked:
             self._validate_inputs_nd(ads, ignore_images=self._ignore_images)
+            if not self._ignore_images and any(u != self._no_binning for u in unbinned):
+                warnings.warn("AtomdataVault: some runs were loaded with no_binning and some "
+                              "without; stacked runs keep the OD they were loaded with.",
+                              stacklevel=2)
         else:
             self._validate_inputs(
                 ads, xvarname_override,
@@ -689,7 +703,7 @@ class AtomdataVault(atomdata_base):
                     # Legacy per-run behavior: independent ROI per run.
                     ads.append(atomdata(rid, roi_id=roi_id, lite=lite,
                                         ignore_images=ignore_images,
-                                        **self._scope_load_kwargs))
+                                        **self._load_kwargs))
                     continue
 
                 if not anchor_established:
@@ -747,14 +761,14 @@ class AtomdataVault(atomdata_base):
         if ignore_images:
             return atomdata(rid, roi_id=roi_id, lite=lite,
                             ignore_images=True,
-                            **self._scope_load_kwargs), None
+                            **self._load_kwargs), None
 
         if not lite:
             # Full load: honor the caller's roi_id (may open the GUI once when
             # None), then persist the resolved ROI so subsequent runs can look
             # it up by run-id.
             ad = atomdata(rid, roi_id=roi_id, lite=False,
-                          **self._scope_load_kwargs)
+                          **self._load_kwargs)
             if persist_anchor:
                 ad.save_roi_h5()
             return ad, (roi_id if roi_id is not None else rid)
@@ -775,7 +789,7 @@ class AtomdataVault(atomdata_base):
             anchor_roi_id = rid
         else:
             full_ad = atomdata(rid, roi_id=None, lite=False,
-                               **self._scope_load_kwargs)
+                               **self._load_kwargs)
             full_ad.save_roi_h5()
             anchor_roi_id = rid
 
@@ -789,10 +803,10 @@ class AtomdataVault(atomdata_base):
         """Load a subsequent run reusing the anchor ROI."""
         if ignore_images:
             return atomdata(rid, lite=lite, ignore_images=True,
-                            **self._scope_load_kwargs)
+                            **self._load_kwargs)
         if not lite:
             return atomdata(rid, roi_id=anchor_roi_id, lite=False,
-                            **self._scope_load_kwargs)
+                            **self._load_kwargs)
         return self._load_lite_with_anchor(rid, anchor_roi_id, server_talk)
 
     def _load_lite_with_anchor(self, rid, anchor_roi_id, server_talk,
@@ -814,16 +828,16 @@ class AtomdataVault(atomdata_base):
                 f"regenerate it cropped to the anchor ROI.",
                 stacklevel=2,
             )
-            return atomdata(rid, lite=True, **self._scope_load_kwargs)
+            return atomdata(rid, lite=True, **self._load_kwargs)
 
         gen = full_ad if full_ad is not None else atomdata(
             rid, roi_id=anchor_roi_id, lite=False,
-            **self._scope_load_kwargs,
+            **self._load_kwargs,
         )
         # save_lite_copy copies scope data from the source h5 file, so the
         # lite file always holds the full (undecimated) traces.
         gen.save_lite_copy(roi_id=anchor_roi_id, use_saved_roi=True)
-        return atomdata(rid, lite=True, **self._scope_load_kwargs)
+        return atomdata(rid, lite=True, **self._load_kwargs)
 
     @staticmethod
     def _lite_copy_exists(run_id, server_talk):
@@ -2463,6 +2477,7 @@ class AtomdataVault(atomdata_base):
         """Populate a stat-sibling object (avg/std/sem) with metadata whose
         single scan axis is the *unique* xvar values."""
         ad_out._lite = self._lite
+        ad_out._no_binning = self._no_binning
         ad_out.server_talk = self.server_talk
         ad_out._ds = getattr(self, '_ds', None)
         ad_out._dealer = None
@@ -2934,7 +2949,8 @@ class AtomdataVault(atomdata_base):
             # subsequent load; otherwise honor the caller's roi_id per run.
             load_roi_id = anchor_roi if uniform_roi else roi_id
             try:
-                ad = atomdata(rid, roi_id=load_roi_id, lite=lite)
+                ad = atomdata(rid, roi_id=load_roi_id, lite=lite,
+                              no_binning=kwargs.get('no_binning', False))
             except Exception:
                 if skip_missing:
                     skipped.append(rid)
