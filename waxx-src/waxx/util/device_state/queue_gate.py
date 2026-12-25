@@ -36,6 +36,10 @@ and the run loop are unaffected.
   then polls every :data:`POLL_S` s.
   GO: the process raises its own priority back to NORMAL (the queue starts
   warm launches at BELOW_NORMAL), records :func:`go_info` and returns.
+  Before that it re-stats its manifest one last time: a file changed since the
+  last check (the job before writes a calibration as it ends, a person saves a
+  parameter file) means it holds old values, and it leaves
+  (``EXIT_WARM_OLD_FILES``) with nothing claimed; the queue launches it cold.
   Abort (the queue discarded this warm launch): it prints why and raises
   ``SystemExit(EXIT_WARM_ABORTED)`` -- a normal exit, atexit handlers run,
   nothing was claimed.  An error or no reply: it keeps waiting; after
@@ -73,6 +77,10 @@ ROOTS_ENV = "WAXX_RUN_QUEUE_ROOTS"
 #: The exit code of a warm process told to stand down before GO (nothing was
 #: claimed).  A normal ``sys.exit``: atexit handlers run.
 EXIT_WARM_ABORTED = 78
+#: ... and of one that was given GO but found, before claiming anything, that a
+#: file it had loaded changed: the queue puts its job back and launches it cold.
+#: (79 is prepare_guard.EXIT_WARM_UNSAFE.)
+EXIT_WARM_OLD_FILES = 80
 #: Seconds between GO polls.
 POLL_S = 0.2
 #: While it waits for GO, a warm process re-stats its manifest this often
@@ -562,6 +570,13 @@ def ensure_go() -> None:
         if reply.get("abort"):
             _stand_down(str(reply.get("abort")))
         if reply.get("go"):
+            # the check above is up to MANIFEST_CHECK_S old, and the job before may
+            # have written a file as it ended: this one is after its process exited
+            changed = changed_since_load(manifest)
+            if changed:
+                _say(f"GO not used: a file changed on disk just before it: {changed}. This "
+                     "process holds the old version; nothing was claimed, the job starts cold")
+                raise SystemExit(EXIT_WARM_OLD_FILES)
             prepare_guard.check()                      # a thread may have acted while it waited
             prepare_guard.disarm()
             raised = _raise_own_priority()

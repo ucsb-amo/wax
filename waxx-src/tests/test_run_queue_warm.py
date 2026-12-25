@@ -1071,3 +1071,47 @@ def test_switching_warm_start_off_discards_the_live_warm_launch(tmp_path, expts,
     assert q.set_warm_ahead({"on": "yes", "owner": "person"})["status"] == "error"
     assert q.set_warm_ahead({"on": False, "by": "jp", "owner": "person"})["was"] is False
     assert q.journal.kinds.count("run_queue_warm_ahead") == 1               # no change, no record
+
+
+def test_old_files_found_at_go_put_the_job_back_and_it_launches_cold(tmp_path, expts, lib):
+    """Exit 80 after the hand-out: nothing was claimed, so it is no failed run."""
+    q, a, b, wp = ready_behind_slot(tmp_path, expts, lib)
+    end_slot(q)
+    assert wp.ask("poll")["go"] is True
+    wp.proc.code = rq.EXIT_WARM_OLD_FILES
+    n = len(q.spawner.calls)
+    q.tick()
+    q.tick()
+    jb = job(q, b)
+    assert jb["state"] == "running" and jb["cold_why"].startswith("a file its warm process")
+    assert len(q.spawner.calls) == n + 1 and "below_normal" not in q.spawner.calls[-1]  # one, cold
+    rec = [e for e in q.journal.entries if e["kind"] == "run_queue_warm_requeued"][-1]
+    assert rec["made_cold"] is True and rec["code"] == 80
+
+
+def test_old_files_at_go_with_a_cancel_ends_cancelled_and_other_exits_still_fail(tmp_path, expts,
+                                                                                 lib):
+    q, a, b, wp = ready_behind_slot(tmp_path, expts, lib)
+    end_slot(q)
+    assert wp.ask("poll")["go"] is True
+    q.cancel({"id": b, "owner": "person", "by": "jp"})
+    wp.proc.code = rq.EXIT_WARM_OLD_FILES
+    q.tick()
+    q.tick()
+    assert job(q, b)["state"] == "cancelled"
+
+
+@pytest.mark.parametrize("handed_out", [True, False])
+def test_a_force_kill_is_never_undone_by_the_requeue(tmp_path, expts, lib, handed_out):
+    q, a, b, wp = ready_behind_slot(tmp_path, expts, lib)
+    end_slot(q)
+    if handed_out:
+        assert wp.ask("poll")["go"] is True
+    q._jobs[b].kill = {"by": "jp", "note": "its process was already gone"}
+    wp.proc.code = rq.EXIT_WARM_OLD_FILES if handed_out else 1
+    n = len(q.spawner.calls)
+    q.tick()
+    q.tick()
+    jb = job(q, b)
+    assert jb["state"] == "cancelled" and "force-killed by jp" in jb["reason"]
+    assert len(q.spawner.calls) == n

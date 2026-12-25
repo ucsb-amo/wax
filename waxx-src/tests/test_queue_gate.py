@@ -471,3 +471,37 @@ def test_the_handshake_end_to_end(tmp_path, monkeypatch, fresh):
     assert job(q, b)["state"] == "running"
     assert job(q, b)["warm"]["go"]["delivered"] is not None
     assert job(q, b)["warm"]["py_pid"] == os.getpid()
+
+
+def test_a_file_changed_right_before_go_is_seen_before_anything_is_claimed(monkeypatch, tmp_path,
+                                                                           capsys):
+    """The job before writes a calibration as it ends, less than MANIFEST_CHECK_S
+    before GO: the last check is after GO, and the claim never runs."""
+    warm(monkeypatch)
+    monkeypatch.setenv(qg.ROOTS_ENV, str(tmp_path))
+    data = tmp_path / "beatlock.py"
+    data.write_text("A = 1")
+    script = Script({"status": "ok", "go": False, "why": "#3 is running"})
+    qg.set_transport(script)
+    qg.hello("rabi")
+    with open(data) as f:                                 # loaded during prepare
+        f.read()
+    claimed = []
+    qg.register_claim(lambda: claimed.append(1))
+    real_ask, polls = qg._ask, []
+
+    def ask(stage, manifest=None):
+        if stage == "poll":
+            polls.append(1)
+            if len(polls) == 2:                           # 0.2 s after a check: the next is far off
+                data.write_text("A = 22")
+                return {"status": "ok", "go": True, "reset_count": 0}
+        return real_ask(stage, manifest)
+    monkeypatch.setattr(qg, "_ask", ask)
+    with pytest.raises(SystemExit) as e:
+        qg.ensure_go()
+        qg.run_claim()
+    assert e.value.code == qg.EXIT_WARM_OLD_FILES
+    out = capsys.readouterr().out
+    assert "GO not used" in out and "beatlock.py" in out
+    assert not qg.go_passed() and claimed == []

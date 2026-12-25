@@ -192,8 +192,9 @@ Both leave a journal record.  A re-warm waits for the old process to exit.  Jobs
 warm process that dies before GO (not told to, not exit 78) makes its job
 cold and leaves it queued ("warm attempt failed ... it launches cold"); one
 that dies after GO was saved but before it was
-handed out puts its job back in the queue; after the hand-out, the usual
-following applies.  At a restart warm processes are taken back by pid AND
+handed out puts its job back in the queue, and so does one that exits 80 after
+the hand-out (a file it had loaded changed; it claimed nothing; its job is made
+cold); any other exit after the hand-out: the usual following applies.  At a restart warm processes are taken back by pid AND
 creation time.
 
 Machine-agnostic: nothing here knows the K machine.
@@ -280,6 +281,7 @@ ORPHAN_WAIT_S = 300.0
 WARM_ENV = queue_gate.WARM_ENV
 #: The exit code of a warm process that stood down before GO.
 EXIT_WARM_ABORTED = queue_gate.EXIT_WARM_ABORTED
+EXIT_WARM_OLD_FILES = queue_gate.EXIT_WARM_OLD_FILES
 #: A warm launch starts only when the slot job's expected end is this close
 #: (or unknown).
 WARM_LEAD_S = 300.0
@@ -3145,9 +3147,11 @@ class RunQueue:
 
     def _warm_requeue(self, job: Job, proc, code) -> None:
         """The job's warm process exited after its GO was decided and saved,
-        but before it was handed out: nothing of it ran.  Back in the queue
-        (or cancelled, when a cancel came meanwhile)."""
+        but before it was handed out -- or used it for nothing, because a file
+        it had loaded changed (exit 80; the job is made cold): nothing of it
+        ran.  Back in the queue (or cancelled, when a cancel came meanwhile)."""
         _close(proc)
+        old_files = code == EXIT_WARM_OLD_FILES
         with self._lock:
             w = job.warm or {}
             self._go_saved.discard(job.id)
@@ -3156,17 +3160,26 @@ class RunQueue:
             self._last_end_t = self._clock()
             job.pid = job.pid_started = job.launched_at = job.client_pid = None
             job.warm = None
-            if job.cancel is not None:
+            if old_files:
+                job.cold_why = ("a file its warm process had loaded changed just before GO; "
+                                "it launches cold")
+            if job.kill is not None:                  # never started again after a force kill
+                self._end(job, "cancelled", f"force-killed by {job.kill.get('by')} before its "
+                                            "warm process claimed anything (nothing ran)",
+                          stop_chain=True)
+            elif job.cancel is not None:
                 self._end(job, "cancelled", f"cancelled by {job.cancel.get('by')} before its "
                                             "warm process was given the machine (nothing ran)",
                           stop_chain=True)
             else:
                 job.state = "queued"
-                job.reason = (f"its warm process exited (code {code}) after GO was decided, "
-                              "before it was handed out: back in the queue (nothing ran)")
+                job.reason = (("a file its warm process had loaded changed just before GO: "
+                               if old_files else
+                               f"its warm process exited (code {code}) after GO was decided, "
+                               "before it was handed out: ") + "back in the queue (nothing ran)")
         log.warning("Run queue: %s: %s", job.name, job.reason)
         self._record("run_queue_warm_requeued", job=job.id, attempt=w.get("attempt"), code=code,
-                     state=job.state)
+                     state=job.state, made_cold=old_files)
         self._save()
         self._notify()
 
@@ -3759,7 +3772,9 @@ class RunQueue:
             _close(proc)
             return
         go = (job.warm or {}).get("go")
-        if go and not go.get("delivered"):
+        if go and (not go.get("delivered")
+                   or (code == EXIT_WARM_OLD_FILES and job.run_id is None
+                       and not job.no_file)):
             self._warm_requeue(job, proc, code)
             return
         self._finish(job, proc, code)
