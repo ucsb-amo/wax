@@ -69,3 +69,20 @@ class dac_frame():
     @kernel
     def load(self):
         self.dac_device.load()
+
+    # overlapping ramps: see waxx.control.artiq.zotino.Zotino
+
+    @kernel
+    def record(self):
+        """`with self.dac.record():` stores the DAC writes instead of sending them; play() sends them."""
+        return self.dac_device.record()
+
+    @kernel
+    def play(self):
+        """Sends the rest of the recorded writes; the cursor ends where the recording ended."""
+        self.dac_device.play()
+
+    @kernel
+    def play_until(self, t_mu):
+        """Sends the recorded writes that start before t_mu; the cursor ends at t_mu."""
+        self.dac_device.play_until(t_mu)
